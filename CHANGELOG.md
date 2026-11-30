@@ -3,6 +3,21 @@
 All notable changes to Claude Overlay are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.29.1] - 2026-11-30
+
+Updating no longer stalls on a question in the update console.
+
+### Fixed
+- **An update could stop at "Should I try again? (y/n)".** After pulling, git tidies the
+  clone on its own, and on a PC where the install sits in OneDrive that tidy-up could fail
+  to delete a folder OneDrive had made read-only. Git for Windows then asked
+  "Deletion of directory … failed. Should I try again? (y/n)" in the update console, and
+  answering y only repeated the question, so the automatic update looked frozen. The update
+  now skips git's housekeeping (git does it on your next own git command), and git no longer
+  waits on a question there: if a file it has to replace is held open — OneDrive syncing,
+  antivirus, an editor — the update says so and tells you to wait a minute and run
+  `update.cmd` again.
+
 ## [1.29.0] - 2026-11-19
 
 Claude Overlay runs on macOS.

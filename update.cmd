@@ -135,10 +135,25 @@ echo Pulling the latest code from %SRC%/main...
 rem --ff-only so an update can only ever move this clone FORWARD onto released code. Without
 rem it, a clone carrying local commits on main gets a merge commit nobody asked for, made by
 rem a script running unattended behind a button.
-git pull --ff-only %SRC% main
+rem
+rem Two more things keep the pull from stalling in a console nobody is watching:
+rem   gc.auto=0 / maintenance.auto=false -- no housekeeping during an update. After fetching
+rem     (and again after merging) git tidies the clone, which includes deleting stale
+rem     .git\worktrees records. Under OneDrive those folders can come out read-only, the
+rem     delete fails, and the update stopped there (seen in v1.28.0 -> v1.29.0). An update
+rem     only needs the new commits; git tidies up on the user's next own command.
+rem   <nul -- Git for Windows asks "Deletion of ... failed. Should I try again? (y/n)" when a
+rem     file it must replace or remove is held open (OneDrive syncing, antivirus, an editor).
+rem     It asks only when stdin is a console, and answering y retries the same failure
+rem     forever. With stdin from NUL it answers no on its own, says what failed, and the
+rem     pull fails into the message below instead of waiting on a question.
+git -c gc.auto=0 -c maintenance.auto=false pull --ff-only %SRC% main <nul
 if errorlevel 1 (
   echo [X] git pull failed ^(see above^). If main here carries commits of its own,
   echo     it cannot fast-forward onto the release; move them to a branch first.
+  echo     If git could not delete or replace a file, something is holding it open
+  echo     ^(OneDrive syncing, antivirus, an editor^): wait a minute, then run
+  echo     update.cmd again.
   pause & exit /b 1
 )
 
