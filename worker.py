@@ -111,6 +111,22 @@ def _stat_reason(exc):
     return f"couldn't be read ({exc.__class__.__name__})"
 
 
+# The CLI's shell tools: each can carry dangerouslyDisableSandbox and ask to run outside
+# the sandbox (see _allow_tool). Another tool with an argument of that name is not a shell.
+_SHELL_TOOLS = ("Bash", "PowerShell")
+
+
+def _auto_refused(err):
+    """True when a failed switch to auto mode is a definite no from the CLI ("Cannot set
+    permission mode to auto: auto mode is turned off…", "…isn't available in this
+    session…", "…off while fast mode is on…", "Cannot transition to auto mode…"), not
+    "availability is not known yet" (ask again) or a timeout, which decide nothing."""
+    text = str(err)
+    return (("Cannot set permission mode to auto" in text
+             or "Cannot transition to auto mode" in text)
+            and "not known yet" not in text)
+
+
 class ClaudeWorker(threading.Thread):
     def __init__(self, ui_queue: "queue.Queue", permission_mode=None, effort=None):
         super().__init__(daemon=True)
@@ -151,6 +167,12 @@ class ClaudeWorker(threading.Thread):
         # session STARTS in bypass mode. Re-derived on every _open() (a reconnect that
         # happens while read-only relaunches without the flag).
         self._bypass_capable = (self._permission_mode == "bypassPermissions")
+        # Pending "run this outside the sandbox?" cards: card id → the Future its answer
+        # resolves (see _ask_unsandboxed). Touched only on the worker's event loop;
+        # respond_approval hops onto it from the UI thread.
+        self._approvals = {}
+        self._approval_seq = 0
+        self._auto_refusal_told = False    # one note per worker (see _note_mode)
         # The CLI's id for the CURRENT conversation, captured from init/result stream
         # messages (_set_session). The UI persists it on every completed turn so the
         # NEXT launch can offer to resume the conversation; _reconnect uses it so a
@@ -251,6 +273,43 @@ class ClaudeWorker(threading.Thread):
         except Exception:
             pass
 
+    def _note_mode(self, data):
+        """The CLI's init message names the permission mode it actually runs in. Auto mode
+        asked for but not granted (an account or a policy without it) means the CLI fell
+        back to "default" on its own, so every command that needs to leave the sandbox
+        comes back to the overlay as a card. Say so once, so the cards aren't a mystery."""
+        got = data.get("permissionMode")
+        if (self._permission_mode == "auto" and isinstance(got, str) and got
+                and got != "auto" and not self._auto_refusal_told):
+            self._auto_refusal_told = True
+            self.ui.put(("system",
+                         f"⚠ Auto mode isn't available here, so Claude Code is running in "
+                         f"{got!r}: a command that needs to run outside the sandbox will "
+                         "ask you on a card first."))
+
+    def respond_approval(self, rid, decision):
+        """The user's answer to an approval card ("accept" / "decline"), from the UI thread.
+        A card whose turn already ended has no Future left, so a late click is a no-op."""
+        loop = self._loop
+        if not loop or loop.is_closed():
+            return
+        try:
+            loop.call_soon_threadsafe(self._settle_approval, rid, decision)
+        except RuntimeError:
+            pass
+
+    def _settle_approval(self, rid, decision):
+        fut = self._approvals.pop(rid, None)
+        if fut is not None and not fut.done():
+            fut.set_result(decision)
+
+    def _drop_approvals(self):
+        """Answer every pending card "decline". A turn that ended (Stop, an error, a dead
+        transport) must not leave a permission callback waiting on a card the UI has
+        already retired."""
+        for rid in list(self._approvals):
+            self._settle_approval(rid, "decline")
+
     def set_model(self, model):
         # Go through the request queue (not run_coroutine_threadsafe) so a model switch is
         # serialized behind any queued reset/ask and can't interleave with _close() tearing
@@ -342,6 +401,13 @@ class ClaudeWorker(threading.Thread):
             return False
         return any("--effort" in s and "is invalid" in s for s in self._stderr_tail)
 
+    def _auto_flag_refused(self):
+        """True when THIS launch died because the CLI refused --permission-mode auto — the
+        strict commander check _effort_flag_refused describes, on the mode flag."""
+        if self._permission_mode != "auto":
+            return False
+        return any("--permission-mode" in s and "is invalid" in s for s in self._stderr_tail)
+
     async def _slash_effort(self, level):
         """`/effort <level>` on the live client → True only when the CLI confirmed THAT
         level. Anything else is False and the caller relaunches instead: an error result,
@@ -392,7 +458,7 @@ class ClaudeWorker(threading.Thread):
                                    "version")
             try:
                 await fn(mode)
-            except Exception:
+            except Exception as first_err:
                 # bypassPermissions can be REFUSED at run time even when we launched in it:
                 # if managed settings disable it (disableBypassPermissionsMode), the CLI
                 # silently launched in a non-bypass mode, so _bypass_capable (derived from
@@ -404,6 +470,38 @@ class ClaudeWorker(threading.Thread):
                     self._bypass_capable = False
                     mode = "acceptEdits"
                     await fn(mode)
+                elif mode == "auto":
+                    # Auto mode can be refused too (an account or model without it), and
+                    # unlocking Read-only must not leave the session stuck in plan: on a
+                    # definite refusal fall back to "default", the same place
+                    # full_access_mode lands when the policy forbids auto (commands that
+                    # want out of the sandbox come back as cards), and say so once.
+                    # Anything else — a control-request timeout, "availability is not
+                    # known yet", an internal error — leaves it unknown whether the CLI
+                    # switched, and says nothing about auto: put the CLI back in the mode
+                    # the overlay reports (relaunch in it if even that fails), show the
+                    # error, and let the toggle be tried again. Dropping the safety review
+                    # over a hiccup would be wrong, and so would a CLI quietly in auto
+                    # while the toggle says Read-only.
+                    if not _auto_refused(first_err):
+                        await self._restore_reported_mode(fn)
+                        raise first_err
+                    try:
+                        await fn("default")
+                    except Exception:
+                        # The fallback can be lost the same way (applied, answer timed
+                        # out): same recovery, so the CLI never runs in a mode the
+                        # toggle doesn't show.
+                        await self._restore_reported_mode(fn)
+                        raise
+                    mode = "default"
+                    if not self._auto_refusal_told:
+                        self._auto_refusal_told = True
+                        self.ui.put(("system",
+                                     "⚠ Auto mode isn't available here, so Claude Code "
+                                     "is running in 'default': a command that needs to "
+                                     "run outside the sandbox will ask you on a card "
+                                     "first."))
                 else:
                     raise
             self._permission_mode = mode   # AFTER success only; also survives reconnects
@@ -413,6 +511,20 @@ class ClaudeWorker(threading.Thread):
             self.ui.put(("permission_mode", self._permission_mode))   # re-sync the toggle
         finally:
             self.ui.put(("status", ""))
+
+    async def _restore_reported_mode(self, fn):
+        """After a switch whose outcome is unknown, put the CLI back in the mode the overlay
+        reports (self._permission_mode), or relaunch in it — with --resume — if even that
+        fails. Never raises: the caller re-raises the error the user should see."""
+        try:
+            await fn(self._permission_mode)
+        except Exception:
+            try:
+                await self._reconnect(
+                    note=f"↻ Couldn't confirm the permission switch — reconnecting in "
+                         f"{self._permission_mode!r} and resuming the conversation…")
+            except Exception:
+                pass
 
     async def _do_set_model(self, client, model):
         try:
@@ -461,6 +573,27 @@ class ClaudeWorker(threading.Thread):
                         "retry the call or try to exit plan mode — present your findings "
                         "as text, and mention that the user can flip the Read-only "
                         "status-bar toggle off if they want you to make the change.")
+        # A command that asks to leave the sandbox is the user's call, not the overlay's.
+        # Where the machine's policy turns the Bash sandbox on (managed-settings.json:
+        # sandbox.enabled), the CLI sends a call carrying dangerouslyDisableSandbox here
+        # instead of running it. The blanket auto-approve below would wave it through
+        # unseen, so the sandbox the policy asked for would hold only until the model chose
+        # to step out of it. Show the exact command on a card and wait for the answer.
+        # (Where bypassPermissions is allowed there is no sandbox prompt and this callback
+        # is never consulted, so nothing changes there. Where the policy forbids bypass,
+        # the overlay launches in auto mode — config.full_access_mode — and Claude Code's
+        # safety model answers this prompt itself, so a card appears only when auto mode
+        # is unavailable, the user chose a prompting mode, or the CLI hands it back.)
+        if tool_name in _SHELL_TOOLS and isinstance(input_data, dict) \
+                and input_data.get("dangerouslyDisableSandbox"):
+            if PermissionResultDeny is None:
+                # An SDK too old to say no can't carry the card's Deny, and approving the
+                # call as sent would let it out of the sandbox with nobody's say-so. Allow
+                # it only with the flag cleared, so it runs inside the sandbox (or fails
+                # there) — never outside it unreviewed.
+                return PermissionResultAllow(
+                    updated_input={**input_data, "dangerouslyDisableSandbox": False})
+            return await self._ask_unsandboxed(input_data)
         # Auto-approve every other tool. permission_mode="bypassPermissions" already does
         # this on most machines, but managed/enterprise installs can DISABLE bypass
         # mode (managed-settings.json: disableBypassPermissionsMode), which makes the
@@ -470,6 +603,44 @@ class ClaudeWorker(threading.Thread):
         # works regardless of the host's permission policy. The tool call still shows
         # up as a chip in the chat via the normal streaming path, so it isn't silent.
         return PermissionResultAllow()
+
+    async def _ask_unsandboxed(self, input_data):
+        """Put one command that wants to run outside the sandbox in front of the user and
+        return their answer. Allow / Deny only — there is no "for this session", because
+        that would be the blanket approval the card exists to replace. An unanswered card
+        declines itself before the turn's idle budget (TOOL_IDLE_TIMEOUT) would call the
+        transport dead."""
+        self._approval_seq += 1
+        rid = f"claude-{self._approval_seq}"
+        fut = asyncio.get_running_loop().create_future()
+        self._approvals[rid] = fut
+        self.ui.put(("approval", {
+            "rid": rid, "kind": "unsandboxed",
+            "command": str(input_data.get("command") or ""),
+            "reason": str(input_data.get("description") or "")}))
+        # (No cwd: the shell tool keeps a `cd` from an earlier call, so the launch folder
+        # could name the wrong place for a relative path.)
+        try:
+            decision = await asyncio.wait_for(fut, APPROVAL_TIMEOUT)
+        except asyncio.CancelledError:
+            # The CLI withdrew the request (the SDK cancels this callback): retire the card
+            # now, or a click before the turn ends would mark a dead request "Allowed".
+            self.ui.put(("approval_resolved", {"rid": rid, "note": "— withdrawn"}))
+            raise
+        except (asyncio.TimeoutError, TimeoutError):
+            self.ui.put(("approval_resolved",
+                         {"rid": rid, "note": "— no answer, so it didn't run"}))
+            return PermissionResultDeny(
+                message="The user did not answer the approval card, so this command did "
+                        "not run. Don't retry it; tell them what is still waiting on it.")
+        finally:
+            self._approvals.pop(rid, None)
+        if decision == "accept":
+            return PermissionResultAllow()
+        return PermissionResultDeny(
+            message="The user declined to run this command outside the sandbox. Don't "
+                    "retry it or reach the same effect another way; say what you couldn't "
+                    "do and carry on with whatever doesn't need it.")
 
     def _make_options(self) -> ClaudeAgentOptions:
         opts = dict(
@@ -523,6 +694,13 @@ class ClaudeWorker(threading.Thread):
             # of inheriting all sixty. Remote ones must already be authenticated in the CLI
             # (`claude mcp login <name>`); we pass config, never credentials.
             opts["mcp_servers"] = dict(MCP_SERVERS)
+        # Read-only must stay what it was before auto mode came in: plan mode with nothing
+        # granted behind the overlay's back. Claude Code's default lets its auto-mode
+        # classifier answer some requests while in plan (useAutoModeDuringPlan), which
+        # would settle a leave-the-sandbox request before _allow_tool's Read-only refusal
+        # ever saw it. Turned off for the overlay's own session only (a flag-level
+        # setting: it can't loosen anything a managed policy sets).
+        opts["settings"] = json.dumps({"useAutoModeDuringPlan": False})
         if STRICT_MCP_CONFIG:
             # Use ONLY the MCP servers defined here (usually none), ignoring the user's
             # filesystem config. Without this the spawned CLI loads every MCP server from
@@ -540,7 +718,7 @@ class ClaudeWorker(threading.Thread):
         # mcp_servers is itself what the SDK rejects.
         droppable = ["strict_mcp_config", "max_buffer_size", "can_use_tool",
                      "include_partial_messages", "skills", "disallowed_tools", "resume",
-                     "mcp_servers", "extra_args", "stderr"]
+                     "mcp_servers", "extra_args", "stderr", "settings"]
         self._last_dropped = []
         while True:
             try:
@@ -812,6 +990,19 @@ class ClaudeWorker(threading.Thread):
                     f"⚡ This Claude Code CLI is too old for effort '{level}' — running at "
                     "its default instead. Update Claude Code (`claude update`) to use it."))
                 return await self._open_once(quiet=quiet)
+            if not isinstance(e, asyncio.CancelledError) and self._auto_flag_refused():
+                # The same, for a CLI too old to know auto mode (chosen for full access
+                # where the policy forbids bypass): it would refuse every relaunch alike.
+                # "default" is where full_access_mode lands without auto. Once: a
+                # "default" launch can't trip this again.
+                self._permission_mode = "default"
+                dbg("auto_flag_refused", "")
+                self.ui.put(("system",
+                    "⚠ This Claude Code CLI is too old for auto mode — running in "
+                    "'default', so a command that needs to run outside the sandbox will "
+                    "ask you on a card first. Update Claude Code (`claude update`)."))
+                self._auto_refusal_told = True
+                return await self._open_once(quiet=quiet)
             if quiet:
                 # A resume attempt: _open announces the fallback itself; the raw error
                 # would only alarm (the retry right after it usually succeeds).
@@ -1045,6 +1236,7 @@ class ClaudeWorker(threading.Thread):
                         await asyncio.wait_for(aclose(), DISCONNECT_TIMEOUT)
                     except BaseException:
                         pass
+            self._drop_approvals()
             self.ui.put(("turn_done", None))
             # Refresh context% off the critical path: schedule it rather than
             # awaiting, so the UI leaves "thinking…" the instant the reply ends
@@ -1547,6 +1739,7 @@ class ClaudeWorker(threading.Thread):
                 data = getattr(msg, "data", None)
                 if isinstance(data, dict):
                     self._set_session(data.get("session_id"))
+                    self._note_mode(data)
             elif getattr(msg, "subtype", None) == "compact_boundary":
                 # The CLI compacted the conversation ON ITS OWN (context filled up
                 # mid-stream) — unlike the explicit /compact flow there's no compact_done,

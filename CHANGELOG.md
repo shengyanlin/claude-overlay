@@ -3,6 +3,38 @@
 All notable changes to Claude Overlay are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **On a Mac whose policy sandboxes Claude Code's commands, Claude can open folders and
+  drive the app you have open again, without a click per command.** Where
+  `managed-settings.json` turns the Bash sandbox on, `open` and `osascript` fail inside
+  it, so "show me that folder" and every slide, sheet or mail edit ended in "blocked by
+  the sandbox". Claude now asks to run those two outside the sandbox straight away. Where
+  the policy turns `bypassPermissions` off, full access is now **auto mode** instead of
+  a request for bypass the CLI was going to refuse: Claude Code's own safety model
+  reviews each request and the command runs when it approves, instead of every request
+  landing on a card for you to click. Measured on such a Mac: an `osascript` call asking
+  to leave the sandbox ran with no card, both at launch and after switching Read-only
+  off. Where the policy turns auto mode off too, full access is `default` and those
+  requests come to you as cards (below); if auto mode isn't available to your account,
+  the CLI falls back to `default` on its own and the chat says so once. A mode you set
+  yourself in `config.json` (`default`, `acceptEdits`) is kept.
+
+### Changed
+- **A command that asks to leave the sandbox is no longer approved for you.** The overlay
+  answers the CLI's permission prompts itself, because it has no terminal to show them
+  in — and that included a command asking to run outside the sandbox, so the sandbox held
+  only until Claude chose to step out of it. When that request reaches the overlay (auto
+  mode isn't running), it now waits for your answer on a card (there is no "allow for
+  this session": each command is shown and answered on its own), declines itself if the
+  card is left unanswered, and is refused outright while **Read-only** is on (which stays
+  plain plan mode after auto mode: Claude Code's safety model doesn't answer for you
+  there). The same goes for a PowerShell command asking to leave the sandbox. A card
+  says how much of a long command it doesn't show, and the debug log records only a
+  preview of it. Machines running in `bypassPermissions` have no sandbox prompt and see
+  no change.
+
 ## [1.29.0] - 2026-11-19
 
 Claude Overlay runs on macOS.

@@ -569,13 +569,15 @@ def _startup_permission_mode():
     over the config default; PERMISSION_MODE seeds the first launch (no saved state).
     A remembered unlock launches straight in the full-access mode, so the session is
     born bypass-capable when full access means bypassPermissions — a running session
-    can never be ELEVATED to bypass later (see worker._bypass_capable)."""
+    can never be ELEVATED to bypass later (see worker._bypass_capable). Full access is
+    auto mode where the machine's policy forbids bypass (see config.full_access_mode)."""
     ro = (PERMISSION_MODE == "plan")
     saved = _load_state().get("read_only")
     if isinstance(saved, bool):
         ro = saved
-    full = PERMISSION_MODE if PERMISSION_MODE != "plan" else "bypassPermissions"
-    return ro, ("plan" if ro else full)
+    if ro:
+        return ro, "plan"
+    return ro, full_access_mode(PERMISSION_MODE, POLICY_FORBIDS_BYPASS, POLICY_FORBIDS_AUTO)
 
 
 def _startup_provider():
@@ -741,10 +743,11 @@ class Overlay:
         self.share_visible = SHOW_IN_SCREEN_SHARE_DEFAULT   # True → overlay shows in screen shares
         # self.read_only was set above (worker launch); the toggle flips it via the
         # worker (confirmed async) and each confirmed change is persisted.
-        self._full_mode = (PERMISSION_MODE if PERMISSION_MODE != "plan"
-                           else "bypassPermissions")  # what Read-only OFF returns to: the
-                                                      # configured mode — unless that IS plan,
-                                                      # then the CLI default full-access mode
+        # What Read-only OFF returns to: the configured mode — unless that IS plan, then
+        # the full-access default (bypassPermissions, or auto where the policy forbids
+        # bypass; see config.full_access_mode).
+        self._full_mode = full_access_mode(PERMISSION_MODE, POLICY_FORBIDS_BYPASS,
+                                           POLICY_FORBIDS_AUTO)
         self.pending_shot = None
         self.pending_images: list = []
         self.pending_docs: list = []    # queued PDF/Word/PPT paths from the ⚙ picker —
@@ -6868,6 +6871,14 @@ class Overlay:
         elif changed and ro:
             self.add_sys("🔒 Read-only: Claude can see your screen, read files, and "
                          "answer — but won't edit anything or run commands.")
+        elif changed and mode == "auto":
+            self.add_sys("⚡ Full access (auto): Claude can now edit files and run commands "
+                         "without asking you; a separate safety model checks what needs "
+                         "permission before it runs. Flip Read-only back on any time.")
+        elif changed and mode in ("default", "acceptEdits"):
+            self.add_sys(f"⚡ Full access ({mode}): Claude can now edit files and run "
+                         "commands; a command that needs to run outside the sandbox asks "
+                         "you first. Flip Read-only back on any time.")
         elif changed:
             self.add_sys(f"⚡ Full access ({mode}): Claude can now edit files and run "
                          "commands without asking. Flip Read-only back on any time.")
@@ -8248,7 +8259,11 @@ class Overlay:
         elif kind == "approval":
             self._approval_card(payload if isinstance(payload, dict) else {})
         elif kind == "approval_resolved":
-            self._retire_approval(payload, "— answered by Codex's reviewer")
+            if isinstance(payload, dict):     # the worker says how it ended (timed out, withdrawn)
+                self._retire_approval(payload.get("rid"), str(payload.get("note") or ""))
+            else:
+                self._retire_approval(payload, "— answered by Codex's reviewer")
+            self._approval_status()
         elif kind == "turn_done":
             self._md_finalize()          # the turn ended → give the last line full block styling
             self._finish_turn_copy()     # then a Copy button under the reply
@@ -8496,7 +8511,13 @@ class Overlay:
     # ── Codex approvals ──
     _APPROVAL_HEADS = {"command": "Codex wants to run a command",
                        "files": "Codex wants to change files",
-                       "permissions": "Codex wants extra permissions"}
+                       "permissions": "Codex wants extra permissions",
+                       # Claude, on a machine whose policy sandboxes its commands (see
+                       # worker._ask_unsandboxed). One command, one answer: no session-wide
+                       # allow, which would be the blanket approval the card replaces.
+                       "unsandboxed": "Claude wants to run this outside the sandbox"}
+    _APPROVAL_CHOICES = (("Allow", "accept"), ("Allow for this session", "session"),
+                         ("Deny", "decline"))
 
     def _approval_card(self, info):
         """An in-chat card for a Codex approval request: what it wants, why, and three
@@ -8521,7 +8542,14 @@ class Overlay:
         if info.get("grant_root"):
             detail = (detail + "\n" if detail else "") + f"write access to {info['grant_root']}"
         if detail:
-            tk.Label(card, text=self._clip_bubble(detail), bg=bg, fg=T["text"], font=self.f_mono,
+            # Verbatim, not _clip_bubble: that breaks long unbroken runs with spaces (for the
+            # chat's wrap speed), and a card must show the exact path or URL that Allow
+            # approves. A Label wraps a long word by itself. It keeps the first 2000
+            # characters, and says plainly how much of what is being approved isn't shown.
+            shown = detail[:2000]
+            if len(detail) > 2000:
+                shown += f"\n[{len(detail) - 2000:,} more characters not shown]"
+            tk.Label(card, text=shown, bg=bg, fg=T["text"], font=self.f_mono,
                      anchor="w", justify="left", wraplength=wrap
                      ).pack(fill="x", padx=self.px(10), pady=self.px(2))
         why = info.get("reason") or (f"in {info['cwd']}" if info.get("cwd") else "")
@@ -8531,9 +8559,11 @@ class Overlay:
                      ).pack(fill="x", padx=self.px(10), pady=(0, self.px(2)))
         row = tk.Frame(card, bg=bg)
         row.pack(fill="x", padx=self.px(10), pady=(self.px(4), self.px(9)))
-        for text, decision, fill, fg in (("Allow", "accept", T["accent"], T["on_accent"]),
-                                         ("Allow for this session", "session", T["field"], T["text"]),
-                                         ("Deny", "decline", T["field"], T["err"])):
+        for text, decision in self._APPROVAL_CHOICES:
+            if decision == "session" and info.get("kind") == "unsandboxed":
+                continue
+            fill, fg = {"accept": (T["accent"], T["on_accent"]),
+                        "decline": (T["field"], T["err"])}.get(decision, (T["field"], T["text"]))
             b = tk.Label(row, text=text, bg=fill, fg=fg, font=self.f_small, cursor="hand2",
                          padx=self.px(10), pady=self.px(3), highlightthickness=1,
                          highlightbackground=T["border"])
@@ -8555,11 +8585,17 @@ class Overlay:
         try:
             self.worker.respond_approval(rid, decision)
         except Exception as e:
-            self.add_err(f"Couldn't answer Codex: {type(e).__name__}: {e}")
+            who = "Codex" if self.provider == "codex" else "Claude"
+            self.add_err(f"Couldn't answer {who}: {type(e).__name__}: {e}")
             return
         self._retire_approval(rid, {"accept": "✓ Allowed", "session": "✓ Allowed for this session",
                                     "decline": "✕ Denied"}.get(decision, decision))
-        self._set_status("thinking…" if self.busy else "")
+        self._approval_status()
+
+    def _approval_status(self):
+        """The status line once a card is settled: still waiting while another card is up."""
+        self._set_status("waiting for your approval…" if self._approval_cards
+                         else "thinking…" if self.busy else "")
 
     def _retire_approval(self, rid, text):
         """Replace a card's buttons with what happened to it. Idempotent."""

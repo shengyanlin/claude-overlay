@@ -26,6 +26,12 @@ import pytest
 # BEFORE the first `import config` anywhere (conftest imports before test modules).
 os.environ["CLAUDE_OVERLAY_CONFIG"] = os.path.join(
     tempfile.gettempdir(), "claude_overlay_test_no_user_config", "config.json")
+# Same for Claude Code's machine policy: config reads managed-settings.json at import, and
+# on a managed Mac that turns full access into auto mode (config.full_access_mode). Every
+# test sees an unmanaged machine; the policy tests pass their own folder. An env var, not
+# a patch, so it also holds for the tests that reload config.
+os.environ["CLAUDE_OVERLAY_MANAGED_SETTINGS_DIR"] = os.path.join(
+    tempfile.gettempdir(), "claude-overlay-tests-no-managed-settings")
 
 # Import the worker (and with it claude_agent_sdk) on the MAIN thread before any test
 # module can import claude_overlay, because that import starts a background thread doing

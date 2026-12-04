@@ -184,3 +184,19 @@ def test_ui_queue_tap_put_and_delegation(tmp_path, monkeypatch):
     inner_q.get_nowait()  # drain
 
     assert tap.empty() is True, "Expected empty()==True after draining"
+
+
+def test_an_approval_card_logs_a_preview_not_the_command(tmp_path, monkeypatch):
+    """A card's command reaches the log before the user answers it (and even when they
+    deny it), so it is previewed like a tool call's arguments, never written whole."""
+    log_file = tmp_path / "debug.log"
+    monkeypatch.setattr(debuglog, "DEBUG_LOG", str(log_file))
+    secret = "osascript -e 'tell application \"Microsoft Outlook\"' " + "x" * 300 + " TAIL-MARK"
+    debuglog.dbg("approval", {"rid": "claude-1", "kind": "unsandboxed", "command": secret,
+                              "reason": "REASON-MARK", "cwd": "/tmp"})
+    line = _read_log(log_file)
+    assert "approval" in line and "rid=claude-1" in line and "kind=unsandboxed" in line
+    assert f"({len(secret)} chars)" in line
+    assert "osascript -e" in line                  # the preview itself is kept
+    assert "TAIL-MARK" not in line
+    assert "REASON-MARK" not in line

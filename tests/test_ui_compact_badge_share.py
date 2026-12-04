@@ -640,6 +640,38 @@ def test_startup_permission_mode_saved_choice_wins(monkeypatch, tmp_path):
     assert co._startup_permission_mode() == (True, "plan")
 
 
+def test_startup_permission_mode_is_auto_where_policy_forbids_bypass(monkeypatch, tmp_path):
+    # A managed Mac whose policy turns bypass off: full access
+    # is auto mode, so commands that need to leave the sandbox go to Claude Code's safety
+    # model instead of a card per command.
+    import claude_overlay as co
+    monkeypatch.setattr(co, "POLICY_FORBIDS_BYPASS", True)
+    monkeypatch.setattr(co, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(co, "PERMISSION_MODE", "bypassPermissions")
+    assert co._startup_permission_mode() == (False, "auto")
+    monkeypatch.setattr(co, "PERMISSION_MODE", "plan")
+    co._save_state(read_only=False)               # remembered unlock over a plan config
+    assert co._startup_permission_mode() == (False, "auto")
+    co._save_state(read_only=True)                # a remembered lock still wins
+    assert co._startup_permission_mode() == (True, "plan")
+    monkeypatch.setattr(co, "PERMISSION_MODE", "default")
+    co._save_state(read_only=False)               # a prompting mode chosen in config stays
+    assert co._startup_permission_mode() == (False, "default")
+    monkeypatch.setattr(co, "PERMISSION_MODE", "bypassPermissions")
+    monkeypatch.setattr(co, "POLICY_FORBIDS_AUTO", True)   # auto forbidden as well
+    assert co._startup_permission_mode() == (False, "default")
+
+
+def test_full_access_line_for_auto_mentions_the_safety_review(overlay):
+    overlay.read_only = True
+    overlay._paint_ro_toggle()
+    before = chat_text(overlay)
+    overlay._apply_permission_mode("auto")
+    added = chat_text(overlay)[len(before):]
+    assert "Full access (auto)" in added
+    assert "safety model" in added
+
+
 def test_startup_permission_mode_garbage_state_ignored(monkeypatch, tmp_path):
     import claude_overlay as co
     monkeypatch.setattr(co, "STATE_FILE", tmp_path / "state.json")

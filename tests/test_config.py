@@ -557,3 +557,133 @@ class TestUserConfig:
         assert c.PERMISSION_MODE == "bypassPermissions"
         warning = next(w for w in c.USER_CONFIG_WARNINGS if "PERMISSIONS_MODE" in w)
         assert "PERMISSION_MODE" in warning and "did you mean" in warning
+
+
+# ---------------------------------------------------------------------------
+# Machine policy → what "full access" means
+# ---------------------------------------------------------------------------
+
+_NO_BYPASS = {"sandbox": {"enabled": True},
+              "permissions": {"disableBypassPermissionsMode": "disable"}}
+
+
+class TestManagedSettings:
+
+    def test_reads_the_base_file(self, tmp_path):
+        (tmp_path / "managed-settings.json").write_text(json.dumps(_NO_BYPASS))
+        assert config._managed_settings(tmp_path) == _NO_BYPASS
+
+    def test_drop_ins_merge_after_the_base_file_in_name_order(self, tmp_path):
+        (tmp_path / "managed-settings.json").write_text(json.dumps(
+            {"sandbox": {"enabled": False, "failIfUnavailable": True}}))
+        d = tmp_path / "managed-settings.d"
+        d.mkdir()
+        # Both drop-ins set the same key, so only name order decides who wins.
+        (d / "20-later.json").write_text(json.dumps({"model": "later"}))
+        (d / "10-first.json").write_text(json.dumps(
+            {"model": "first", "sandbox": {"enabled": True}}))
+        got = config._managed_settings(tmp_path)
+        assert got["sandbox"] == {"enabled": True, "failIfUnavailable": True}
+        assert got["model"] == "later"
+
+    def test_hidden_drop_ins_are_ignored(self, tmp_path):
+        d = tmp_path / "managed-settings.d"
+        d.mkdir()
+        (d / ".backup.json").write_text(json.dumps(_NO_BYPASS))   # hidden: the CLI skips it
+        assert config._managed_settings(tmp_path) == {}
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+    def test_a_fifo_named_like_a_drop_in_cannot_block_startup(self, tmp_path):
+        # Opening a FIFO with no writer blocks forever; this runs at import time.
+        import threading
+        d = tmp_path / "managed-settings.d"
+        d.mkdir()
+        os.mkfifo(d / "pipe.json")
+        os.mkfifo(tmp_path / "managed-settings.json")
+        out = {}
+        t = threading.Thread(target=lambda: out.update(got=config._managed_settings(tmp_path)),
+                             daemon=True)
+        t.start()
+        t.join(5)
+        assert not t.is_alive(), "reading the policy blocked on a FIFO"
+        assert out["got"] == {}
+
+    def test_unreadable_or_odd_files_are_skipped_not_raised(self, tmp_path):
+        (tmp_path / "managed-settings.json").write_text("{not json")
+        d = tmp_path / "managed-settings.d"
+        d.mkdir()
+        (d / "a.json").write_text("[1, 2]")
+        (d / "b.json").write_text(json.dumps(_NO_BYPASS))
+        assert config._managed_settings(tmp_path) == _NO_BYPASS
+
+    def test_no_policy_folder_means_no_policy(self, tmp_path):
+        assert config._managed_settings(tmp_path / "absent") == {}
+
+    def test_the_env_var_points_it_elsewhere(self, tmp_path, monkeypatch):
+        (tmp_path / "managed-settings.json").write_text(json.dumps(_NO_BYPASS))
+        monkeypatch.setenv("CLAUDE_OVERLAY_MANAGED_SETTINGS_DIR", str(tmp_path))
+        assert config._managed_settings() == _NO_BYPASS
+
+    def test_the_suite_sees_an_unmanaged_machine(self):
+        # conftest's stand-in holds even though this module may have been reloaded.
+        assert (config.POLICY_FORBIDS_BYPASS, config.POLICY_FORBIDS_AUTO) == (False, False)
+
+
+class TestPolicyForbids:
+
+    @pytest.mark.parametrize("policy, expected", [
+        ({}, (False, False)),
+        (_NO_BYPASS, (True, False)),
+        ({"permissions": {"disableBypassPermissionsMode": "disable"}}, (True, False)),
+        ({"permissions": {"disableBypassPermissionsMode": "allow"}}, (False, False)),
+        ({"permissions": "disable"}, (False, False)),
+        ({"permissions": {"disableAutoMode": "disable"}}, (False, True)),
+        ({"disableAutoMode": "disable"}, (False, True)),
+        ({"permissions": {"disableBypassPermissionsMode": "disable",
+                          "disableAutoMode": "disable"}}, (True, True)),
+    ])
+    def test_reads_both_switches(self, policy, expected):
+        assert config._policy_forbids(policy) == expected
+
+
+class TestFullAccessMode:
+
+    @pytest.mark.parametrize("configured, expected", [
+        ("bypassPermissions", "bypassPermissions"),
+        ("plan", "bypassPermissions"),
+        ("auto", "auto"),
+        ("default", "default"),
+        ("acceptEdits", "acceptEdits"),
+    ])
+    def test_unmanaged_machine(self, configured, expected):
+        assert config.full_access_mode(configured, False, False) == expected
+
+    @pytest.mark.parametrize("configured, expected", [
+        ("bypassPermissions", "auto"),   # bypass can't run here; auto is its stand-in
+        ("plan", "auto"),
+        ("auto", "auto"),
+        ("default", "default"),          # a prompting mode the user chose stays chosen
+        ("acceptEdits", "acceptEdits"),
+    ])
+    def test_policy_forbids_bypass(self, configured, expected):
+        assert config.full_access_mode(configured, True, False) == expected
+
+    @pytest.mark.parametrize("configured, expected", [
+        ("bypassPermissions", "default"),   # never ask for a mode the policy forbids
+        ("plan", "default"),
+        ("auto", "default"),
+        ("acceptEdits", "acceptEdits"),
+    ])
+    def test_policy_forbids_bypass_and_auto(self, configured, expected):
+        assert config.full_access_mode(configured, True, True) == expected
+
+    def test_a_skipped_mode_names_what_the_policy_will_really_run(self, monkeypatch):
+        monkeypatch.setattr(config, "PERMISSION_MODE", "bypassPermissions")
+        monkeypatch.setattr(config, "POLICY_FORBIDS_BYPASS", True)
+        assert config._perm_note("PERMISSION_MODE") == " — running in 'auto'"
+        monkeypatch.setattr(config, "POLICY_FORBIDS_BYPASS", False)
+        assert "'bypassPermissions', full access" in config._perm_note("PERMISSION_MODE")
+
+    def test_auto_forbidden_alone_only_changes_an_auto_request(self):
+        assert config.full_access_mode("auto", False, True) == "default"
+        assert config.full_access_mode("bypassPermissions", False, True) == "bypassPermissions"
