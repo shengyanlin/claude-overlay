@@ -46,6 +46,17 @@ copy of the app on your Desktop.
   (fix a slide, fill a cell). macOS asks once per app the first time; say yes there, or
   later in **Privacy & Security › Automation**.
 
+**On a managed Mac** (one whose `managed-settings.json` turns on Claude Code's sandbox),
+Claude's commands run inside that sandbox, and two of them cannot work there: `open`
+(show a folder, open a file) and `osascript` (change something in the app you have open).
+Claude asks to run those outside the sandbox. When the policy also turns
+`bypassPermissions` off, the overlay runs in **auto mode**: Claude Code's safety model
+reviews each such request and the command runs when it approves, with nothing for you to
+click. Where auto mode isn't available (or you chose `default` in
+`config.json`), the request comes to you as a card in the chat with the exact command —
+**Allow** runs it, **Deny** doesn't. Claude is told to keep everything else in the
+sandbox, where it asks nothing.
+
 macOS remembers these for the exact `Claude Overlay.app` it granted them to. Updates leave
 that launcher untouched unless it has to change (it only points at this folder; the app's
 code is not inside it), so the permissions carry over. Moving the folder, or deleting and
