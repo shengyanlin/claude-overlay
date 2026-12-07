@@ -171,6 +171,33 @@ def test_send_state_contains_idle_when_not_busy(overlay):
 
 # ── copy button ───────────────────────────────────────────────────────────────
 
+CONTROL, COMMAND = 0x4, 0x8   # Tk's modifier bits; macOS reports Command as Mod1 (0x8)
+
+
+@pytest.mark.parametrize("is_mac, state, keysym, passes", [
+    (True, COMMAND, "c", True),            # ⌘C copies the highlighted text
+    (True, COMMAND, "a", True),            # ⌘A selects the whole transcript
+    (True, COMMAND | 0x1, "C", True),      # with Shift held, too
+    (True, CONTROL, "c", True),            # Control stays let through, as before
+    (True, COMMAND, "x", False),           # ⌘X / ⌘V would edit the transcript
+    (True, COMMAND, "v", False),
+    (True, 0, "c", False),                 # a plain letter is typing, not copying
+    (False, CONTROL, "c", True),           # Windows: Ctrl+C / Ctrl+A
+    (False, CONTROL, "a", True),
+    (False, COMMAND, "c", False),          # Windows: 0x8 is NumLock, not a copy chord
+])
+def test_transcript_lets_the_platform_copy_chord_through(overlay, monkeypatch, is_mac, state,
+                                                         keysym, passes):
+    """The transcript is read-only by swallowing keys, but the copy and select-all chords must
+    reach Text's own <<Copy>>/<<SelectAll>>. On a Mac those fire on Command, so with Control
+    alone a highlighted reply could not be copied with ⌘C."""
+    import claude_overlay as co
+    monkeypatch.setattr(co, "IS_MAC", is_mac)
+    result = overlay._readonly_keys(types.SimpleNamespace(state=state, keysym=keysym))
+    # Tk only stops the event on the literal "break"; anything else would let ⌘X/⌘V edit it.
+    assert result == (None if passes else "break")
+
+
 def test_finish_turn_copy_adds_copy_button(overlay):
     """_finish_turn_copy() inserts one Copy button into the chat for a non-empty turn."""
     before = len(overlay.chat.window_names())

@@ -6,6 +6,11 @@ This project follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- **⌘C copies the text you highlight in a reply on a Mac, and ⌘A selects the chat's
+  text.** The chat swallows typing to stay read-only and let only Control+C/A through,
+  which is the copy chord on Windows. On a Mac the chord is Command, so the highlight
+  showed but ⌘C copied nothing. (Your own messages and the tool chips are drawn on their
+  own, so ⌘A does not take them in; a click on your message still copies it.)
 - **On a Mac whose policy sandboxes Claude Code's commands, Claude can open folders and
   drive the app you have open again, without a click per command.** Where
   `managed-settings.json` turns the Bash sandbox on, `open` and `osascript` fail inside
