@@ -5,6 +5,11 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.30.0] - 2026-12-07
+
+On a Mac whose policy sandboxes Claude Code, Claude can open folders and drive your apps
+again, and ⌘C copies the text you highlight in a reply.
+
 ### Fixed
 - **⌘C copies the text you highlight in a reply on a Mac, and ⌘A selects the chat's
   text.** The chat swallows typing to stay read-only and let only Control+C/A through,
