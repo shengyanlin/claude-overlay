@@ -4236,7 +4236,12 @@ class Overlay:
 
     # ── chat rendering (main thread only) ──
     def _readonly_keys(self, e):
-        if (e.state & 0x4) and e.keysym.lower() in ("c", "a"):
+        # Copy and select-all must reach Text's own <<Copy>>/<<SelectAll>> bindings. Those fire
+        # on Control on Windows but on Command on macOS, which Tk reports as Mod1 (0x8); with
+        # Control alone, ⌘C/⌘A fell through to the "break" below and a highlighted reply could
+        # not be copied on a Mac. Mod1 is not tested off the Mac, where 0x8 means NumLock.
+        mods = 0x4 | 0x8 if IS_MAC else 0x4
+        if (e.state & mods) and e.keysym.lower() in ("c", "a"):
             return
         if e.keysym in ("Up", "Down", "Left", "Right", "Prior", "Next", "Home", "End"):
             self.root.after_idle(self._sync_follow)   # keyboard scrolling is a user gesture too
