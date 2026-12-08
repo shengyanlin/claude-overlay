@@ -317,6 +317,7 @@ def _clean_overlay(ov):
         ov._update_jump()               # …and must not leave the jump pill placed on screen
     except Exception:
         pass
+    ov._jump_hid = False                # nor a pending macOS repaint for that hidden pill
     try:
         ov._set_busy(False)             # busy flag + Send button image + busy_lbl text, together
     except Exception:

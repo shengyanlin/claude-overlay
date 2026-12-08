@@ -5,6 +5,12 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **On a Mac, the "↓ New output" button no longer leaves stripes across the chat when you
+  scroll.** Tk on a Mac moves the chat's lines by copying its pixels, and it copied the
+  button floating over them too, so each wheel step left another copy of it above. The
+  chat now repaints while the button is up, and once more after it goes away.
+
 ## [1.30.0] - 2026-12-07
 
 On a Mac whose policy sandboxes Claude Code, Claude can open folders and drive your apps

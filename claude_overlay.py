@@ -2316,6 +2316,7 @@ class Overlay:
         self._jump = None
         self._jump_shown = False
         self._jump_unread_drawn = None
+        self._jump_hid = False         # hidden since the last repaint (see _sb_set)
         self.scrollbar = tk.Canvas(wrap, width=self._sb_w, bg=T["bg"], highlightthickness=0,
                                    cursor="arrow", takefocus=0)
         # inset by the resize-edge thickness (px 6) so the right-edge resize strip (which is
@@ -2409,6 +2410,23 @@ class Overlay:
             self._sb_first, self._sb_last = 0.0, 1.0
         self._sb_redraw()
         self._update_jump()      # the view moved -> the jump pill may need to appear/disappear
+        # macOS: Tk paints every widget of a window into one shared bitmap, and a Text moves
+        # its lines by copying its own pixels, so it copies the jump pill floating over it too
+        # and never repaints the copies: the pill's old positions pile up as stripes, one per
+        # wheel step. Repaint the whole Text on every view change while the pill is up, and
+        # once more after it goes away (the last step, or a click on it, hides it before Tk
+        # draws that step). Windows and X11 give each widget its own window, so their copy
+        # never includes a sibling. The Expose does not call yscrollcommand again.
+        if IS_MAC and (self._jump_shown or self._jump_hid):
+            self._repaint_chat()
+
+    def _repaint_chat(self):
+        try:
+            self.chat.event_generate("<Expose>", x=0, y=0, width=self.chat.winfo_width(),
+                                     height=self.chat.winfo_height())
+            self._jump_hid = False
+        except Exception:
+            pass
 
     def _sb_geom(self):
         """Return (height, thumb_top_px, thumb_bottom_px) honouring a minimum thumb size, or
@@ -2539,6 +2557,7 @@ class Overlay:
                              x=-(self._sb_w + self.px(14)), y=-self.px(10))
             elif self._jump_shown:
                 cv.place_forget()
+                self._jump_hid = True
         except Exception:
             pass
         self._jump_shown = want
@@ -4067,6 +4086,10 @@ class Overlay:
         self._zoomables = live
         self._jump_unread_drawn = None      # font scaled -> the pill must be re-measured
         self._update_jump()
+        # Re-fitted embeds can shift the lines under the pill without moving the top of the
+        # view enough for Tk to call yscrollcommand (see _sb_set).
+        if IS_MAC and self._jump_shown:
+            self._repaint_chat()
 
     def _on_chat_configure(self, e):
         """The chat's embedded canvases (user bubbles, tables) are sized to the chat width when
