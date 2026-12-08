@@ -5,6 +5,10 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.30.1] - 2026-12-08
+
+On a Mac, scrolling the chat no longer leaves stripes of the "↓ New output" button behind.
+
 ### Fixed
 - **On a Mac, the "↓ New output" button no longer leaves stripes across the chat when you
   scroll.** Tk on a Mac moves the chat's lines by copying its pixels, and it copied the
