@@ -4,6 +4,7 @@ Drives the REAL methods on the `overlay` fixture (session-wide, hidden Tk root,
 FakeWorker that records calls) and asserts on widget state / instance attributes /
 the FakeWorker call log.
 """
+import sys
 import types
 
 import pytest
@@ -415,6 +416,30 @@ def test_user_bubble_ctrl_c_copies_only_the_selection(overlay, monkeypatch):
 
     assert calls == [("clear",), ("append", "this part")], (
         f"expected just the selected words, got {calls!r}")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Dock is macOS-only")
+def test_dock_click_shows_the_overlay_and_never_hides_it(overlay, monkeypatch):
+    """A Dock click reaches Tk after macOS has already brought the overlay forward, so it
+    must show, not toggle: the toggle would read "in front" as "hide it"."""
+    shown, later = [], []
+    monkeypatch.setattr(overlay, "_show_window", lambda: shown.append(1))
+    monkeypatch.setattr(overlay, "toggle_visible", lambda: pytest.fail("a Dock click toggled"))
+    overlay.root.tk.call("::tk::mac::ReopenApplication")
+    assert shown == [], "ran inside macOS's event dispatch instead of Tk's loop"
+    overlay.root.update_idletasks()
+    assert shown == [1]
+    # Mid-screenshot the window is out of the picture on purpose: wait, don't show.
+    monkeypatch.setattr(overlay, "_capturing", True, raising=False)
+    monkeypatch.setattr(overlay.root, "after", lambda ms, fn: later.append(fn))
+    overlay.root.tk.call("::tk::mac::ReopenApplication")
+    overlay.root.update_idletasks()
+    assert shown == [1] and later == [overlay._dock_reopen]
+    overlay._capturing = False
+    later.pop()()
+    assert shown == [1, 1]
+    menu = overlay.root.nametowidget(overlay.root.cget("menu"))
+    assert menu.index("end") is None, "Tk's default menus (File ▸ Run Widget Demo…) are back"
 
 
 def test_user_bubble_command_key_copies_by_letter(overlay, monkeypatch):

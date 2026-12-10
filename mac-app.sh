@@ -65,8 +65,8 @@ LAUNCH
 }
 
 # ── Info.plist ──
-# LSUIElement: no Dock tile and no menu bar of its own — the overlay is an accessory app
-# (it has to be, to float over full-screen apps) and lives in the menu bar instead.
+# LSUIElement: starts without a Dock tile; the overlay takes one itself, unless
+# TASKBAR_BUTTON is off (macutils._POLICY), so the setting alone decides.
 # NSAppleEventsUsageDescription: Claude drives the app you have open through AppleScript;
 # macOS refuses that outright, with no prompt, for an app that doesn't declare why.
 # The version is the LAUNCHER's, and fixed. It deliberately does not follow the app's:

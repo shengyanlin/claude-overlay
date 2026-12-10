@@ -91,7 +91,7 @@ The settings themselves:
 - `WORKING_DIR` — folder Claude operates in (default: your home directory).
 - `THEME` — `"light"` (warm paper) or `"dark"`.
 - `TASKBAR_BUTTON` — `True` (default) gives the frameless window a real, clickable
-  Windows taskbar button (on a Mac: the Clawd icon in the menu bar); `False` for the pure
+  Windows taskbar button (on a Mac: a Dock icon); `False` for the pure
   no-taskbar floating overlay.
 - `SKILLS` — which Agent SDK skills to expose: `"all"`, a list of names, or `None`.
 - `STRICT_MCP_CONFIG` — `True` (default) keeps the overlay lean by **not** inheriting

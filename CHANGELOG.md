@@ -5,6 +5,12 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **On a Mac the overlay has a Dock icon, like its taskbar button on Windows.** Clicking it
+  brings the overlay up, even when it was hidden. It replaces the menu-bar icon, which a
+  crowded menu bar can push behind the notch. The window still floats over full-screen
+  apps. `TASKBAR_BUTTON: false` takes the Dock icon away again.
+
 ### Fixed
 - **On a Mac typing in Zhuyin, Pinyin or another non-Latin input, ⌘C copies highlighted
   chat text again.** Tk names the key from the active layout, so ⌘C arrived as an unnamed
