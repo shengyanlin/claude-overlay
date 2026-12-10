@@ -68,7 +68,7 @@ rebuilding the launcher, makes it a new app to macOS, and it asks once more.
 |---|---|---|
 | Show / hide hotkey (`HOTKEY`) | `Ctrl+Alt+Space` | `⌥⇧Space` — macOS keeps `⌃⌥Space` for switching input sources |
 | Bring it back when it's behind | the taskbar button | the Clawd icon in the **Dock** (`TASKBAR_BUTTON` turns it off) |
-| Dock / taskbar | a taskbar button | a Dock icon; the window still floats over **full-screen** apps and follows you across Spaces |
+| Dock / taskbar | a taskbar button | a Dock icon; the window follows you across Spaces and floats over **full-screen** apps on a second display (not yet on the main display) |
 | Zoom, paste, copy | `Ctrl` `+`/`−`/`0`, `Ctrl+V`, `Ctrl+C` | `⌘` `+`/`−`/`0`, `⌘V`, `⌘C` (the `Ctrl` ones work too) |
 | Quit | **✕** | **✕** or `⌘Q` |
 | Scroll | mouse wheel | mouse wheel or two fingers on the trackpad |

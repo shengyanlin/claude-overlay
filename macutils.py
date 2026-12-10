@@ -66,8 +66,9 @@ _COLLECTION = (AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
                | AppKit.NSWindowCollectionBehaviorStationary
                | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary)
 # A regular app gets a Dock tile, the taskbar button's counterpart. It does not cost the
-# float above: measured 2026-12-10 (macOS 26, Tk 9), such a window stays over another app's
-# full screen whether it opened before or during it, and activating it doesn't leave it.
+# float above: measured 2026-12-10 (macOS 26, Tk 9), regular and accessory alike stay over
+# another app's full screen on a second display (opened before or during it; activating
+# doesn't leave it), and alike do NOT on the main display — an older limit, not this choice.
 _POLICY = (AppKit.NSApplicationActivationPolicyRegular if TASKBAR_BUTTON
            else AppKit.NSApplicationActivationPolicyAccessory)
 

@@ -8,8 +8,9 @@ This project follows [Semantic Versioning](https://semver.org/).
 ### Changed
 - **On a Mac the overlay has a Dock icon, like its taskbar button on Windows.** Clicking it
   brings the overlay up, even when it was hidden. It replaces the menu-bar icon, which a
-  crowded menu bar can push behind the notch. The window still floats over full-screen
-  apps. `TASKBAR_BUTTON: false` takes the Dock icon away again.
+  crowded menu bar can push behind the notch. Full-screen apps work as before: the overlay
+  floats over them on a second display, and not on the main display, with or without the
+  Dock icon. `TASKBAR_BUTTON: false` takes the Dock icon away again.
 
 ### Fixed
 - **On a Mac typing in Zhuyin, Pinyin or another non-Latin input, ⌘C copies highlighted
