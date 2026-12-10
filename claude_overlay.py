@@ -708,6 +708,8 @@ def _chord_letter(e):
 
 # What a ⌘ chord's letter stands for in a text field, when the layout hides the letter.
 _MAC_CHORD_EVENTS = {"c": "<<Copy>>", "x": "<<Cut>>", "v": "<<Paste>>", "a": "<<SelectAll>>"}
+# ⌘ zoom keys by the character typed: (Tk's name for the key on a Latin layout, zoom step).
+_MAC_ZOOM_KEYS = {"-": ("minus", -1), "0": ("0", 0), "=": ("equal", 1)}
 
 
 def round_rect(c, x1, y1, x2, y2, r, **kw):
@@ -4278,6 +4280,8 @@ class Overlay:
         (see _chord_letter), so no <Command-v> or Text <<Paste>>/<<Copy>>/… binding fired.
         Fire the edit its letter stands for; re-sending the key would only be named "??"
         again."""
+        if self._mac_zoom_by_char(e):
+            return "break"
         k = _chord_letter(e)
         # Latin layout: Tk's own bindings had their turn. ⇧/⌃/⌥ (0x1/0x4/0x10) held: not these.
         if k == e.keysym.lower() or e.state & 0x15:
@@ -4288,6 +4292,14 @@ class Overlay:
                 e.widget.event_generate(ev)
             except Exception:
                 pass
+
+    def _mac_zoom_by_char(self, e):
+        """⌘−/⌘0/⌘= by the character typed: under Zhuyin & co. Tk names ⌘− and ⌘0 "??",
+        so <Command-minus>/<Command-0> never fire. A key Tk does name (a Latin layout) is
+        left to those bindings. "break" when it zoomed."""
+        name, step = _MAC_ZOOM_KEYS.get(getattr(e, "char", ""), (None, None))
+        if IS_MAC and name and e.keysym != name and e.state & 0x8 and not e.state & 0x15:
+            return self._zoom_evt(step)
 
     # ── chat rendering (main thread only) ──
     def _readonly_keys(self, e):
@@ -4302,6 +4314,8 @@ class Overlay:
                 return
             # Non-Latin layout (see _chord_letter): no Text binding recognises the key, so fire it.
             self.chat.event_generate("<<Copy>>" if k == "c" else "<<SelectAll>>")
+            return "break"
+        if self._mac_zoom_by_char(e):    # the chat's own zoom bindings missed it, same reason
             return "break"
         if e.keysym in ("Up", "Down", "Left", "Right", "Prior", "Next", "Home", "End"):
             self.root.after_idle(self._sync_follow)   # keyboard scrolling is a user gesture too

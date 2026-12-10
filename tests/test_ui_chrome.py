@@ -241,6 +241,41 @@ def test_mac_command_chord_fires_its_edit_by_letter(overlay, monkeypatch, keysym
     assert fired == ([fires] if fires else [])
 
 
+@pytest.mark.parametrize("is_mac, keysym, char, state, step", [
+    (True, "??", "-", COMMAND, -1),               # Zhuyin: ⌘− and ⌘0 come unnamed (measured)
+    (True, "??", "0", COMMAND, 0),
+    (True, "??", "=", COMMAND, 1),
+    (True, "kana_HO", "-", COMMAND, -1),          # a layout that names the key otherwise
+    (True, "minus", "-", COMMAND, None),          # Latin: <Command-minus> handles it already
+    (True, "equal", "=", COMMAND, None),
+    (True, "??", "-", COMMAND | 0x1, None),       # ⇧ / ⌥ / ⌃ held: not zoom
+    (True, "??", "-", COMMAND | 0x10, None),
+    (True, "??", "-", 0, None),                   # no ⌘: typing
+    (False, "??", "-", COMMAND, None),            # Windows: Ctrl zoom only, by keysym
+])
+def test_mac_zoom_by_char(overlay, monkeypatch, is_mac, keysym, char, state, step):
+    import claude_overlay as co
+    monkeypatch.setattr(co, "IS_MAC", is_mac)
+    zoomed = []
+    monkeypatch.setattr(overlay, "_zoom_evt", lambda d: zoomed.append(d) or "break")
+    e = types.SimpleNamespace(keysym=keysym, char=char, state=state, widget=None)
+    assert overlay._mac_zoom_by_char(e) == ("break" if step is not None else None)
+    assert zoomed == ([] if step is None else [step])
+
+
+def test_mac_zoom_by_char_reaches_the_chat_and_the_input(overlay, monkeypatch):
+    """The read-only chat swallows unknown keys before bind_all, so it zooms there itself;
+    elsewhere (the input box) the bind_all last stop does it. Once each."""
+    import claude_overlay as co
+    monkeypatch.setattr(co, "IS_MAC", True)
+    zoomed = []
+    monkeypatch.setattr(overlay, "_zoom_evt", lambda d: zoomed.append(d) or "break")
+    e = types.SimpleNamespace(keysym="??", char="-", state=COMMAND, widget=None)
+    assert overlay._readonly_keys(e) == "break"
+    assert overlay._mac_chord_by_letter(e) == "break"
+    assert zoomed == [-1, -1]
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="⌘ chords are macOS-only")
 def test_mac_paste_by_letter_still_checks_for_an_image(overlay, monkeypatch):
     """The fallback's <<Paste>> must reach the input box's image check once, and paste text
