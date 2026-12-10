@@ -5,19 +5,24 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.30.2] - 2026-12-10
+
+On a Mac, the overlay has a Dock icon, and ⌘C, ⌘V, ⌘− and ⌘0 work while you type in Zhuyin,
+Pinyin or another non-Latin input.
+
 ### Changed
 - **On a Mac the overlay has a Dock icon, like its taskbar button on Windows.** Clicking it
   brings the overlay up, even when it was hidden. It replaces the menu-bar icon, which a
   crowded menu bar can push behind the notch. Full-screen apps work as before: the overlay
   floats over them on a second display, and not on the main display, with or without the
-  Dock icon. `TASKBAR_BUTTON: false` takes the Dock icon away again.
+  Dock icon. `TASKBAR_BUTTON: false` takes the Dock icon away again. (#21)
 
 ### Fixed
 - **On a Mac typing in Zhuyin, Pinyin or another non-Latin input, ⌘C copies highlighted
   chat text again, and ⌘V pastes into the input box.** Tk names the key from the active
   layout, so ⌘C and ⌘V arrived as an unnamed key that nothing answered. The overlay now
   goes by the letter macOS types for the shortcut, for ⌘C, ⌘X, ⌘V and ⌘A; a pasted image
-  is still attached. ⌘− and ⌘0 zoom again too (⌘+ and ⌘= already did).
+  is still attached. ⌘− and ⌘0 zoom again too (⌘+ and ⌘= already did). (#21)
 
 ## [1.30.1] - 2026-12-08
 
