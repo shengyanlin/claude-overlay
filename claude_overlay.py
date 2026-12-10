@@ -695,6 +695,23 @@ def _cursor(name, corner=None):
     return _MAC_EDGE_CURSORS.get(corner) or _MAC_CURSORS.get(name, name)
 
 
+def _chord_letter(e):
+    """The letter of a Control/Command chord, lowercased. On a Mac with a non-Latin layout
+    active (Zhuyin, Pinyin, Kana…) Tk 9 names the key from that layout, so ⌘C arrives with
+    keysym "??" and matches no <Command-c>/<<Copy>> binding; its char is still "c", because
+    macOS types ⌘ shortcuts from the Latin layer."""
+    k = e.keysym.lower()
+    if IS_MAC and not (len(k) == 1 and k.isascii() and k.isalpha()):
+        k = (getattr(e, "char", "") or "").lower()
+    return k
+
+
+# What a ⌘ chord's letter stands for in a text field, when the layout hides the letter.
+_MAC_CHORD_EVENTS = {"c": "<<Copy>>", "x": "<<Cut>>", "v": "<<Paste>>", "a": "<<SelectAll>>"}
+# ⌘ zoom keys by the character typed: (Tk's name for the key on a Latin layout, zoom step).
+_MAC_ZOOM_KEYS = {"-": ("minus", -1), "0": ("0", 0), "=": ("equal", 1)}
+
+
 def round_rect(c, x1, y1, x2, y2, r, **kw):
     pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
            x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
@@ -1099,14 +1116,17 @@ class Overlay:
             self.root.bind_all("<TouchpadScroll>", self._on_touchpad_embedded, add="+")
         except tk.TclError:
             pass                                   # Tk 8.6: the wheel event covers both
-        # Launching an accessory app doesn't bring it forward by itself (there is no Dock
-        # tile to activate), so take the keyboard the way the hotkey path does — the
-        # window should be ready to type into the moment it appears, as on Windows.
+        # Take the keyboard the way the hotkey path does — the window should be ready to
+        # type into the moment it appears, as on Windows.
         self.root.after(160, lambda: (self._force_foreground(), self._safe_focus_entry()))
-        # An accessory app has no menu bar, so there is no Quit item to carry ⌘Q.
+        # Without a Dock tile (TASKBAR_BUTTON off) there is no menu bar to carry ⌘Q.
         self.root.bind_all("<Command-q>", lambda e: self.quit())
+        self.root.bind_all("<Command-Key>", self._mac_chord_by_letter, add="+")
         try:
             self.root.createcommand("::tk::mac::Quit", self.quit)
+            self.root.createcommand("::tk::mac::ReopenApplication",
+                                    lambda *a: self.root.after_idle(self._dock_reopen))
+            self.root.configure(menu=tk.Menu(self.root))   # not Tk's File ▸ Run Widget Demo…
         except Exception:
             pass
         # Without Screen Recording permission a capture doesn't fail — it comes back
@@ -1960,7 +1980,7 @@ class Overlay:
         if IS_MAC:
             # Nothing to stamp, but the same moments (every show/restore) are when Tk
             # re-applies its own window style — so re-assert ours: frameless, on every
-            # Space, beside full-screen apps. Needed with or without a status item.
+            # Space, beside full-screen apps. Needed with or without a Dock tile.
             configure_window()
             return
         if not TASKBAR_BUTTON:
@@ -1991,12 +2011,8 @@ class Overlay:
         (re)evaluates taskbar membership when a window is shown). The brief hide/show is a
         one-shot at launch, not on the streaming path."""
         if IS_MAC:
-            # The taskbar button's stand-in is a menu-bar icon: the overlay runs as an
-            # accessory app (the only kind allowed over full-screen apps), which has no
-            # Dock tile to click. It asks for the same thing the hotkey does.
+            # The Dock tile is the taskbar button (set_app_user_model_id); nothing to install.
             self._set_taskbar_button()
-            if TASKBAR_BUTTON:
-                install_status_item(self._hotkey_fired, tooltip="Claude Overlay")
             return
         if not TASKBAR_BUTTON:
             return
@@ -2596,6 +2612,8 @@ class Overlay:
         if IS_MAC:
             self.entry.bind("<Command-v>", self._on_paste)
             self.entry.bind("<Command-V>", self._on_paste)
+            # and the <<Paste>> _mac_chord_by_letter fires for a ⌘V Tk could not name
+            self.entry.bind("<<Paste>>", self._on_paste)
         self.entry.bind("<FocusIn>", self._ph_out)
         self.entry.bind("<FocusOut>", self._ph_in)
         self.entry.bind("<FocusIn>", self._precapture_soon, add="+")
@@ -4257,6 +4275,32 @@ class Overlay:
         if (self._turn_raw or "").strip():
             self._set_task_badge(True)
 
+    def _mac_chord_by_letter(self, e):
+        """Last stop (bind_all) for a ⌘ chord: under Zhuyin & co. Tk names the key "??"
+        (see _chord_letter), so no <Command-v> or Text <<Paste>>/<<Copy>>/… binding fired.
+        Fire the edit its letter stands for; re-sending the key would only be named "??"
+        again."""
+        if self._mac_zoom_by_char(e):
+            return "break"
+        k = _chord_letter(e)
+        # Latin layout: Tk's own bindings had their turn. ⇧/⌃/⌥ (0x1/0x4/0x10) held: not these.
+        if k == e.keysym.lower() or e.state & 0x15:
+            return
+        ev = _MAC_CHORD_EVENTS.get(k)
+        if ev:
+            try:
+                e.widget.event_generate(ev)
+            except Exception:
+                pass
+
+    def _mac_zoom_by_char(self, e):
+        """⌘−/⌘0/⌘= by the character typed: under Zhuyin & co. Tk names ⌘− and ⌘0 "??",
+        so <Command-minus>/<Command-0> never fire. A key Tk does name (a Latin layout) is
+        left to those bindings. "break" when it zoomed."""
+        name, step = _MAC_ZOOM_KEYS.get(getattr(e, "char", ""), (None, None))
+        if IS_MAC and name and e.keysym != name and e.state & 0x8 and not e.state & 0x15:
+            return self._zoom_evt(step)
+
     # ── chat rendering (main thread only) ──
     def _readonly_keys(self, e):
         # Copy and select-all must reach Text's own <<Copy>>/<<SelectAll>> bindings. Those fire
@@ -4264,8 +4308,15 @@ class Overlay:
         # Control alone, ⌘C/⌘A fell through to the "break" below and a highlighted reply could
         # not be copied on a Mac. Mod1 is not tested off the Mac, where 0x8 means NumLock.
         mods = 0x4 | 0x8 if IS_MAC else 0x4
-        if (e.state & mods) and e.keysym.lower() in ("c", "a"):
-            return
+        k = _chord_letter(e) if e.state & mods else ""
+        if k in ("c", "a"):
+            if k == e.keysym.lower():
+                return
+            # Non-Latin layout (see _chord_letter): no Text binding recognises the key, so fire it.
+            self.chat.event_generate("<<Copy>>" if k == "c" else "<<SelectAll>>")
+            return "break"
+        if self._mac_zoom_by_char(e):    # the chat's own zoom bindings missed it, same reason
+            return "break"
         if e.keysym in ("Up", "Down", "Left", "Right", "Prior", "Next", "Home", "End"):
             self.root.after_idle(self._sync_follow)   # keyboard scrolling is a user gesture too
             return
@@ -4516,12 +4567,14 @@ class Overlay:
         c.bind("<ButtonRelease-1>", on_release)
         c.bind("<Control-c>", on_ctrl_c)
         c.bind("<Control-C>", on_ctrl_c)
+        def on_cmd_key(e):   # by letter, not keysym: ⌘C's keysym is "??" under Zhuyin (_chord_letter)
+            return on_ctrl_c() if _chord_letter(e) == "c" else None
+
         if IS_MAC:
-            c.bind("<Command-c>", on_ctrl_c)
-            c.bind("<Command-C>", on_ctrl_c)
+            c.bind("<Command-Key>", on_cmd_key)
         # Exposed for the same reason as _copy_btn's: Tk drops a synthesised <Button-1> on a
         # withdrawn widget and the suite runs withdrawn, so a test must call the handlers itself.
-        c._on_click, c._on_ctrl_c = on_click, on_ctrl_c
+        c._on_click, c._on_ctrl_c, c._on_cmd_key = on_click, on_ctrl_c, on_cmd_key
         c._select_chars, c._sel_text = select_chars, sel_text
         c._on_press, c._on_motion, c._on_release = on_press, on_motion, on_release
         c.bind("<MouseWheel>", self._fwd_wheel)   # embedded widget must not swallow the scroll
@@ -7112,6 +7165,15 @@ class Overlay:
         self.root.after(60, self._apply_region)
         self.visible = True
 
+    def _dock_reopen(self):
+        """A click on the Dock tile only ever shows: macOS has already brought the overlay
+        forward by then, so the hotkey's toggle would read that as "hide". It waits out a
+        screenshot, which has the window out of the picture on purpose."""
+        if getattr(self, "_capturing", False):
+            self.root.after(100, self._dock_reopen)
+        else:
+            self._show_window()
+
     def toggle_visible(self):
         # Hidden → always show. Visible → only hide if we're already the foreground
         # window; if we're visible-but-behind/unfocused, pressing the hotkey means
@@ -8658,8 +8720,6 @@ class Overlay:
                 self._keyboard.unhook_all()
         except Exception:
             pass
-        if IS_MAC:
-            remove_status_item()
         try:
             self.worker.interrupt()      # stop any in-flight turn so it can close cleanly
         except Exception:

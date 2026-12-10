@@ -4,6 +4,7 @@ Drives the REAL methods on the `overlay` fixture (session-wide, hidden Tk root,
 FakeWorker that records calls) and asserts on widget state / instance attributes /
 the FakeWorker call log.
 """
+import sys
 import types
 
 import pytest
@@ -174,28 +175,124 @@ def test_send_state_contains_idle_when_not_busy(overlay):
 CONTROL, COMMAND = 0x4, 0x8   # Tk's modifier bits; macOS reports Command as Mod1 (0x8)
 
 
-@pytest.mark.parametrize("is_mac, state, keysym, passes", [
-    (True, COMMAND, "c", True),            # ⌘C copies the highlighted text
-    (True, COMMAND, "a", True),            # ⌘A selects the whole transcript
-    (True, COMMAND | 0x1, "C", True),      # with Shift held, too
-    (True, CONTROL, "c", True),            # Control stays let through, as before
-    (True, COMMAND, "x", False),           # ⌘X / ⌘V would edit the transcript
-    (True, COMMAND, "v", False),
-    (True, 0, "c", False),                 # a plain letter is typing, not copying
-    (False, CONTROL, "c", True),           # Windows: Ctrl+C / Ctrl+A
-    (False, CONTROL, "a", True),
-    (False, COMMAND, "c", False),          # Windows: 0x8 is NumLock, not a copy chord
+PASS = "pass"   # let through to Text's own <<Copy>>/<<SelectAll>> binding
+
+
+@pytest.mark.parametrize("is_mac, state, keysym, char, outcome", [
+    (True, COMMAND, "c", "c", PASS),              # ⌘C copies the highlighted text
+    (True, COMMAND, "a", "a", PASS),              # ⌘A selects the whole transcript
+    (True, COMMAND | 0x1, "C", "C", PASS),        # with Shift held, too
+    (True, CONTROL, "c", "\x03", PASS),           # Control stays let through, as before
+    (True, CONTROL, "a", "\x01", PASS),           # (on a Mac Text takes Control+A as line start)
+    # Zhuyin/Pinyin/Kana active: Tk 9 names the key "??", only its char says "c" (seen on a
+    # real Mac with the Zhuyin layout, 2026-12-10), so no Text binding would fire: we do.
+    (True, COMMAND, "??", "c", "<<Copy>>"),
+    (True, COMMAND, "??", "a", "<<SelectAll>>"),
+    (True, COMMAND, "??", "v", None),
+    (True, COMMAND, "8", "c", "<<Copy>>"),        # a layout that names the key a digit
+    (True, COMMAND, "x", "x", None),              # ⌘X / ⌘V would edit the transcript
+    (True, COMMAND, "v", "v", None),
+    (True, 0, "c", "c", None),                    # a plain letter is typing, not copying
+    (False, CONTROL, "c", "\x03", PASS),          # Windows: Ctrl+C / Ctrl+A
+    (False, CONTROL, "a", "\x01", PASS),
+    (False, COMMAND, "c", "c", None),             # Windows: 0x8 is NumLock, not a copy chord
 ])
-def test_transcript_lets_the_platform_copy_chord_through(overlay, monkeypatch, is_mac, state,
-                                                         keysym, passes):
-    """The transcript is read-only by swallowing keys, but the copy and select-all chords must
-    reach Text's own <<Copy>>/<<SelectAll>>. On a Mac those fire on Command, so with Control
-    alone a highlighted reply could not be copied with ⌘C."""
+def test_transcript_handles_the_platform_copy_chord(overlay, monkeypatch, is_mac, state,
+                                                    keysym, char, outcome):
+    """The transcript is read-only by swallowing keys, but copy and select-all must work. On a
+    Mac those come on Command, and under a non-Latin layout Tk names ⌘C "??", which no Text
+    binding recognises — a highlighted reply could not be copied."""
     import claude_overlay as co
     monkeypatch.setattr(co, "IS_MAC", is_mac)
-    result = overlay._readonly_keys(types.SimpleNamespace(state=state, keysym=keysym))
-    # Tk only stops the event on the literal "break"; anything else would let ⌘X/⌘V edit it.
-    assert result == (None if passes else "break")
+    fired = []
+    monkeypatch.setattr(overlay.chat, "event_generate", lambda seq, **kw: fired.append(seq))
+    result = overlay._readonly_keys(types.SimpleNamespace(state=state, keysym=keysym, char=char))
+    if outcome == PASS:
+        assert (result, fired) == (None, [])
+    else:
+        assert fired == ([outcome] if outcome else [])
+        # Tk only stops the event on the literal "break"; anything else would let ⌘X/⌘V edit it.
+        assert result == "break"
+
+
+@pytest.mark.parametrize("keysym, char, state, fires", [
+    ("??", "v", COMMAND, "<<Paste>>"),            # Zhuyin & co.: only the char says "v"
+    ("??", "c", COMMAND, "<<Copy>>"),
+    ("??", "x", COMMAND, "<<Cut>>"),
+    ("??", "a", COMMAND, "<<SelectAll>>"),
+    ("??", "X", COMMAND | 0x1, None),             # ⇧⌘X is not ⌘X: it must not cut
+    ("??", "v", COMMAND | CONTROL, None),
+    ("??", "x", COMMAND | 0x10, None),            # ⌥ (Mod2; a real ⌥⌘X came as 0x18)
+    ("??", "z", COMMAND, None),                   # the input box keeps no undo history
+    ("??", "q", COMMAND, None),                   # not an edit
+    ("v", "v", COMMAND, None),                    # Latin layout: Tk's own bindings already ran
+    ("Left", "", COMMAND, None),
+])
+def test_mac_command_chord_fires_its_edit_by_letter(overlay, monkeypatch, keysym, char, state,
+                                                    fires):
+    """Under a non-Latin layout ⌘V in the input box reached no binding (keysym "??"), so it
+    pasted nothing; the bind_all fallback fires the edit its letter stands for."""
+    import claude_overlay as co
+    monkeypatch.setattr(co, "IS_MAC", True)
+    fired = []
+    widget = types.SimpleNamespace(event_generate=lambda seq: fired.append(seq))
+    overlay._mac_chord_by_letter(
+        types.SimpleNamespace(keysym=keysym, char=char, state=state, widget=widget))
+    assert fired == ([fires] if fires else [])
+
+
+@pytest.mark.parametrize("is_mac, keysym, char, state, step", [
+    (True, "??", "-", COMMAND, -1),               # Zhuyin: ⌘− and ⌘0 come unnamed (measured)
+    (True, "??", "0", COMMAND, 0),
+    (True, "??", "=", COMMAND, 1),
+    (True, "kana_HO", "-", COMMAND, -1),          # a layout that names the key otherwise
+    (True, "minus", "-", COMMAND, None),          # Latin: <Command-minus> handles it already
+    (True, "equal", "=", COMMAND, None),
+    (True, "??", "-", COMMAND | 0x1, None),       # ⇧ / ⌥ / ⌃ held: not zoom
+    (True, "??", "-", COMMAND | 0x10, None),
+    (True, "??", "-", 0, None),                   # no ⌘: typing
+    (False, "??", "-", COMMAND, None),            # Windows: Ctrl zoom only, by keysym
+])
+def test_mac_zoom_by_char(overlay, monkeypatch, is_mac, keysym, char, state, step):
+    import claude_overlay as co
+    monkeypatch.setattr(co, "IS_MAC", is_mac)
+    zoomed = []
+    monkeypatch.setattr(overlay, "_zoom_evt", lambda d: zoomed.append(d) or "break")
+    e = types.SimpleNamespace(keysym=keysym, char=char, state=state, widget=None)
+    assert overlay._mac_zoom_by_char(e) == ("break" if step is not None else None)
+    assert zoomed == ([] if step is None else [step])
+
+
+def test_mac_zoom_by_char_reaches_the_chat_and_the_input(overlay, monkeypatch):
+    """The read-only chat swallows unknown keys before bind_all, so it zooms there itself;
+    elsewhere (the input box) the bind_all last stop does it. Once each."""
+    import claude_overlay as co
+    monkeypatch.setattr(co, "IS_MAC", True)
+    zoomed = []
+    monkeypatch.setattr(overlay, "_zoom_evt", lambda d: zoomed.append(d) or "break")
+    e = types.SimpleNamespace(keysym="??", char="-", state=COMMAND, widget=None)
+    assert overlay._readonly_keys(e) == "break"
+    assert overlay._mac_chord_by_letter(e) == "break"
+    assert zoomed == [-1, -1]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="⌘ chords are macOS-only")
+def test_mac_paste_by_letter_still_checks_for_an_image(overlay, monkeypatch):
+    """The fallback's <<Paste>> must reach the input box's image check once, and paste text
+    once when there is no image."""
+    assert "_mac_chord_by_letter" in overlay.root.bind_all("<Command-Key>")
+    probes, pastes = [], []
+    monkeypatch.setattr(overlay, "_clipboard_has_image", lambda: probes.append(1) or False)
+    tk_ = overlay.root.tk
+    tk_.eval("auto_load ::tk_textPaste")
+    tk_.eval("rename ::tk_textPaste ::_tk_textPaste_kept")   # never touch the real clipboard
+    tk_.createcommand("::tk_textPaste", lambda *a: pastes.append(1))
+    try:
+        overlay.entry.event_generate("<<Paste>>")
+    finally:
+        tk_.deletecommand("::tk_textPaste")
+        tk_.eval("rename ::_tk_textPaste_kept ::tk_textPaste")
+    assert (probes, pastes) == ([1], [1])
 
 
 def test_finish_turn_copy_adds_copy_button(overlay):
@@ -399,6 +496,46 @@ def test_user_bubble_ctrl_c_copies_only_the_selection(overlay, monkeypatch):
 
     assert calls == [("clear",), ("append", "this part")], (
         f"expected just the selected words, got {calls!r}")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Dock is macOS-only")
+def test_dock_click_shows_the_overlay_and_never_hides_it(overlay, monkeypatch):
+    """A Dock click reaches Tk after macOS has already brought the overlay forward, so it
+    must show, not toggle: the toggle would read "in front" as "hide it"."""
+    shown, later = [], []
+    monkeypatch.setattr(overlay, "_show_window", lambda: shown.append(1))
+    monkeypatch.setattr(overlay, "toggle_visible", lambda: pytest.fail("a Dock click toggled"))
+    overlay.root.tk.call("::tk::mac::ReopenApplication")
+    assert shown == [], "ran inside macOS's event dispatch instead of Tk's loop"
+    overlay.root.update_idletasks()
+    assert shown == [1]
+    # Mid-screenshot the window is out of the picture on purpose: wait, don't show.
+    monkeypatch.setattr(overlay, "_capturing", True, raising=False)
+    monkeypatch.setattr(overlay.root, "after", lambda ms, fn: later.append(fn))
+    overlay.root.tk.call("::tk::mac::ReopenApplication")
+    overlay.root.update_idletasks()
+    assert shown == [1] and later == [overlay._dock_reopen]
+    overlay._capturing = False
+    later.pop()()
+    assert shown == [1, 1]
+    menu = overlay.root.nametowidget(overlay.root.cget("menu"))
+    assert menu.index("end") is None, "Tk's default menus (File ▸ Run Widget Demo…) are back"
+
+
+def test_user_bubble_command_key_copies_by_letter(overlay, monkeypatch):
+    """On a Mac the bubble takes ⌘C by its letter: under Zhuyin & co. Tk names the key "??"."""
+    import claude_overlay as co
+    monkeypatch.setattr(co, "IS_MAC", True)
+    calls = _record_clipboard(overlay, monkeypatch)
+    bub = overlay._user_bubble("copy me")
+    overlay.root.update_idletasks()
+    # tkinter names a bound callback after the function, so this pins WHICH handler is bound.
+    assert "on_cmd_key" in bub.bind("<Command-Key>"), "⌘ keys must go through on_cmd_key"
+
+    assert bub._on_cmd_key(types.SimpleNamespace(keysym="??", char="v")) is None
+    assert calls == []
+    assert bub._on_cmd_key(types.SimpleNamespace(keysym="??", char="c")) == "break"
+    assert calls == [("clear",), ("append", "copy me")]
 
 
 def test_user_bubble_ctrl_c_without_a_selection_copies_everything(overlay, monkeypatch):

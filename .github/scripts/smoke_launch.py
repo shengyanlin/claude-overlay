@@ -2,7 +2,7 @@
 
 The unit suite builds the Overlay class inside pytest. This starts it the way a user does
 — `python claude_overlay.py`, through the `__main__` block: the crash guard, DPI awareness,
-the taskbar / menu-bar identity, the real worker import — on a real desktop session, and
+the taskbar / Dock identity, the real worker import — on a real desktop session, and
 fails if the process exits, writes a crash log, or Tk reports an exception in a callback.
 It is what catches "every test passes and the app doesn't open" on the platform the
 change was NOT written on.

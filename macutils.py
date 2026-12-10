@@ -16,9 +16,8 @@ window code runs unchanged on both. What each call maps to:
 
   window region (SetWindowRgn)        -> a CAShapeLayer mask on the window's content view
   WDA_EXCLUDEFROMCAPTURE              -> NSWindow.sharingType = none
-  topmost + taskbar button            -> an accessory app whose window joins every Space
-                                         (so it floats over full-screen apps), plus a
-                                         menu-bar status item in place of the taskbar button
+  topmost + taskbar button            -> a window that joins every Space (so it floats over
+                                         full-screen apps) and a Dock tile
   an HWND                             -> the window's CGWindowID (NSWindow.windowNumber)
   RegisterHotKey / the keyboard lib   -> Carbon RegisterEventHotKey (needs no permission)
 
@@ -60,12 +59,18 @@ CF_TEXT, CF_BITMAP, CF_DIB, CF_UNICODETEXT, CF_HDROP, CF_DIBV5 = 1, 2, 8, 13, 15
 RGN_OR, RGN_COPY = 2, 5
 
 # NSWindowCollectionBehavior: on every Space, doesn't slide with Spaces, allowed alongside
-# another app's full-screen window. Together with the accessory activation policy this is
-# what "always on top" has to mean on macOS — without it the overlay stays behind on the
-# desktop Space the moment the user's app goes full screen.
+# another app's full-screen window. This is what "always on top" has to mean on macOS —
+# without it the overlay stays behind on the desktop Space the moment the user's app goes
+# full screen.
 _COLLECTION = (AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
                | AppKit.NSWindowCollectionBehaviorStationary
                | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary)
+# A regular app gets a Dock tile, the taskbar button's counterpart. It does not cost the
+# float above: measured 2026-12-10 (macOS 26, Tk 9), regular and accessory alike stay over
+# another app's full screen on a second display (opened before or during it; activating
+# doesn't leave it), and alike do NOT on the main display — an older limit, not this choice.
+_POLICY = (AppKit.NSApplicationActivationPolicyRegular if TASKBAR_BUTTON
+           else AppKit.NSApplicationActivationPolicyAccessory)
 
 
 # ───────────────────────────── the overlay's own NSWindow ─────────────────────────────
@@ -217,10 +222,8 @@ def configure_window(hwnd=None):
         app = _nsapp()
         if app is None:
             return False
-        # Accessory, not regular: a regular app's window is confined to its own Space and
-        # pulls the user out of a full-screen app when it activates.
-        if app.activationPolicy() != AppKit.NSApplicationActivationPolicyAccessory:
-            app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+        if app.activationPolicy() != _POLICY:
+            app.setActivationPolicy_(_POLICY)
         w = _ns_window()
         if w is None:
             return False
@@ -509,14 +512,14 @@ def set_dpi_awareness():
 
 
 def set_app_user_model_id():
-    """Before the first window: run as an accessory app (no Dock tile, allowed over other
-    apps' full-screen windows) and give the process the Clawd icon for the dialogs macOS
-    shows on its behalf. Never raises."""
+    """Before the first window: take a Dock tile (or none, with TASKBAR_BUTTON off) and give
+    the process the Clawd icon, for that tile and the dialogs macOS shows on its behalf.
+    Never raises."""
     try:
         app = _nsapp()
         if app is None:
             return
-        app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+        app.setActivationPolicy_(_POLICY)
         img = _icon_image()
         if img is not None:
             app.setApplicationIconImage_(img)
@@ -550,7 +553,7 @@ def set_window_app_id(hwnd, app_id=APP_ID, script_path=None, icon=APP_ICON):
 
 
 def set_window_icon(hwnd, icon=APP_ICON):
-    """No per-window icon on macOS (the status item carries it). Kept for the call site."""
+    """No per-window icon on macOS (the Dock tile carries the app's). Kept for the call site."""
     return False
 
 
@@ -559,67 +562,6 @@ def ensure_taskbar_shortcut(script_path, app_id=APP_ID, icon=APP_ICON, name="Cla
     On macOS the launcher is the app bundle setup.command builds; nothing to heal at
     run time."""
     return "skipped"
-
-
-# ── the menu-bar status item: the taskbar button's stand-in ──
-_status_item = None
-_status_target = None
-
-
-class _StatusTarget(AppKit.NSObject):
-    """Receives the status item's click. A plain Python callable can't be a Cocoa target."""
-
-    def initWithCallback_(self, callback):
-        self = objc.super(_StatusTarget, self).init()
-        if self is not None:
-            self._callback = callback
-        return self
-
-    def clicked_(self, sender):
-        try:
-            self._callback()
-        except Exception:
-            pass
-
-
-def install_status_item(callback, tooltip="Claude Overlay"):
-    """Put the Clawd icon in the menu bar; clicking it calls `callback` (on the main
-    thread, inside Tk's event loop — so the callback should only set a flag the UI pump
-    reads, exactly like the global hotkey does). The frameless overlay has no Dock tile to
-    click, and this is where macOS users look for a floating utility. Idempotent; never
-    raises. Returns True when the item exists."""
-    global _status_item, _status_target
-    if _status_item is not None:
-        return True
-    try:
-        bar = AppKit.NSStatusBar.systemStatusBar()
-        item = bar.statusItemWithLength_(AppKit.NSSquareStatusItemLength)
-        button = item.button()
-        img = _icon_image()
-        if img is not None:
-            img.setSize_(AppKit.NSMakeSize(18, 18))
-            button.setImage_(img)
-        else:
-            button.setTitle_("✻")
-        button.setToolTip_(tooltip)
-        _status_target = _StatusTarget.alloc().initWithCallback_(callback)
-        button.setTarget_(_status_target)
-        button.setAction_(objc.selector(_StatusTarget.clicked_, signature=b"v@:@"))
-        _status_item = item
-        return True
-    except Exception:
-        _status_item = None
-        return False
-
-
-def remove_status_item():
-    global _status_item, _status_target
-    try:
-        if _status_item is not None:
-            AppKit.NSStatusBar.systemStatusBar().removeStatusItem_(_status_item)
-    except Exception:
-        pass
-    _status_item = _status_target = None
 
 
 # ───────────────────────────── restart / update / Codex setup ─────────────────────────────
