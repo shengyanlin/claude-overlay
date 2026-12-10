@@ -5,6 +5,12 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **On a Mac typing in Zhuyin, Pinyin or another non-Latin input, ⌘C copies highlighted
+  chat text again.** Tk names the key from the active layout, so ⌘C arrived as an unnamed
+  key and the read-only chat swallowed it. The chat and your own messages now go by the
+  letter macOS types for the shortcut.
+
 ## [1.30.1] - 2026-12-08
 
 On a Mac, scrolling the chat no longer leaves stripes of the "↓ New output" button behind.

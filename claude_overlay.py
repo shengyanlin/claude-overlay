@@ -695,6 +695,17 @@ def _cursor(name, corner=None):
     return _MAC_EDGE_CURSORS.get(corner) or _MAC_CURSORS.get(name, name)
 
 
+def _chord_letter(e):
+    """The letter of a Control/Command chord, lowercased. On a Mac with a non-Latin layout
+    active (Zhuyin, Pinyin, Kana…) Tk 9 names the key from that layout, so ⌘C arrives with
+    keysym "??" and matches no <Command-c>/<<Copy>> binding; its char is still "c", because
+    macOS types ⌘ shortcuts from the Latin layer."""
+    k = e.keysym.lower()
+    if IS_MAC and not (len(k) == 1 and k.isascii() and k.isalpha()):
+        k = (getattr(e, "char", "") or "").lower()
+    return k
+
+
 def round_rect(c, x1, y1, x2, y2, r, **kw):
     pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
            x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
@@ -4264,8 +4275,13 @@ class Overlay:
         # Control alone, ⌘C/⌘A fell through to the "break" below and a highlighted reply could
         # not be copied on a Mac. Mod1 is not tested off the Mac, where 0x8 means NumLock.
         mods = 0x4 | 0x8 if IS_MAC else 0x4
-        if (e.state & mods) and e.keysym.lower() in ("c", "a"):
-            return
+        k = _chord_letter(e) if e.state & mods else ""
+        if k in ("c", "a"):
+            if k == e.keysym.lower():
+                return
+            # Non-Latin layout (see _chord_letter): no Text binding recognises the key, so fire it.
+            self.chat.event_generate("<<Copy>>" if k == "c" else "<<SelectAll>>")
+            return "break"
         if e.keysym in ("Up", "Down", "Left", "Right", "Prior", "Next", "Home", "End"):
             self.root.after_idle(self._sync_follow)   # keyboard scrolling is a user gesture too
             return
@@ -4516,12 +4532,14 @@ class Overlay:
         c.bind("<ButtonRelease-1>", on_release)
         c.bind("<Control-c>", on_ctrl_c)
         c.bind("<Control-C>", on_ctrl_c)
+        def on_cmd_key(e):   # by letter, not keysym: ⌘C's keysym is "??" under Zhuyin (_chord_letter)
+            return on_ctrl_c() if _chord_letter(e) == "c" else None
+
         if IS_MAC:
-            c.bind("<Command-c>", on_ctrl_c)
-            c.bind("<Command-C>", on_ctrl_c)
+            c.bind("<Command-Key>", on_cmd_key)
         # Exposed for the same reason as _copy_btn's: Tk drops a synthesised <Button-1> on a
         # withdrawn widget and the suite runs withdrawn, so a test must call the handlers itself.
-        c._on_click, c._on_ctrl_c = on_click, on_ctrl_c
+        c._on_click, c._on_ctrl_c, c._on_cmd_key = on_click, on_ctrl_c, on_cmd_key
         c._select_chars, c._sel_text = select_chars, sel_text
         c._on_press, c._on_motion, c._on_release = on_press, on_motion, on_release
         c.bind("<MouseWheel>", self._fwd_wheel)   # embedded widget must not swallow the scroll
