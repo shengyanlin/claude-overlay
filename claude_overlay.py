@@ -706,6 +706,10 @@ def _chord_letter(e):
     return k
 
 
+# What a ⌘ chord's letter stands for in a text field, when the layout hides the letter.
+_MAC_CHORD_EVENTS = {"c": "<<Copy>>", "x": "<<Cut>>", "v": "<<Paste>>", "a": "<<SelectAll>>"}
+
+
 def round_rect(c, x1, y1, x2, y2, r, **kw):
     pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
            x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
@@ -1115,6 +1119,7 @@ class Overlay:
         self.root.after(160, lambda: (self._force_foreground(), self._safe_focus_entry()))
         # Without a Dock tile (TASKBAR_BUTTON off) there is no menu bar to carry ⌘Q.
         self.root.bind_all("<Command-q>", lambda e: self.quit())
+        self.root.bind_all("<Command-Key>", self._mac_chord_by_letter, add="+")
         try:
             self.root.createcommand("::tk::mac::Quit", self.quit)
             self.root.createcommand("::tk::mac::ReopenApplication",
@@ -2605,6 +2610,8 @@ class Overlay:
         if IS_MAC:
             self.entry.bind("<Command-v>", self._on_paste)
             self.entry.bind("<Command-V>", self._on_paste)
+            # and the <<Paste>> _mac_chord_by_letter fires for a ⌘V Tk could not name
+            self.entry.bind("<<Paste>>", self._on_paste)
         self.entry.bind("<FocusIn>", self._ph_out)
         self.entry.bind("<FocusOut>", self._ph_in)
         self.entry.bind("<FocusIn>", self._precapture_soon, add="+")
@@ -4265,6 +4272,22 @@ class Overlay:
         shows it."""
         if (self._turn_raw or "").strip():
             self._set_task_badge(True)
+
+    def _mac_chord_by_letter(self, e):
+        """Last stop (bind_all) for a ⌘ chord: under Zhuyin & co. Tk names the key "??"
+        (see _chord_letter), so no <Command-v> or Text <<Paste>>/<<Copy>>/… binding fired.
+        Fire the edit its letter stands for; re-sending the key would only be named "??"
+        again."""
+        k = _chord_letter(e)
+        # Latin layout: Tk's own bindings had their turn. ⇧/⌃/⌥ (0x1/0x4/0x10) held: not these.
+        if k == e.keysym.lower() or e.state & 0x15:
+            return
+        ev = _MAC_CHORD_EVENTS.get(k)
+        if ev:
+            try:
+                e.widget.event_generate(ev)
+            except Exception:
+                pass
 
     # ── chat rendering (main thread only) ──
     def _readonly_keys(self, e):

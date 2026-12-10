@@ -215,6 +215,51 @@ def test_transcript_handles_the_platform_copy_chord(overlay, monkeypatch, is_mac
         assert result == "break"
 
 
+@pytest.mark.parametrize("keysym, char, state, fires", [
+    ("??", "v", COMMAND, "<<Paste>>"),            # Zhuyin & co.: only the char says "v"
+    ("??", "c", COMMAND, "<<Copy>>"),
+    ("??", "x", COMMAND, "<<Cut>>"),
+    ("??", "a", COMMAND, "<<SelectAll>>"),
+    ("??", "X", COMMAND | 0x1, None),             # ⇧⌘X is not ⌘X: it must not cut
+    ("??", "v", COMMAND | CONTROL, None),
+    ("??", "x", COMMAND | 0x10, None),            # ⌥ (Mod2; a real ⌥⌘X came as 0x18)
+    ("??", "z", COMMAND, None),                   # the input box keeps no undo history
+    ("??", "q", COMMAND, None),                   # not an edit
+    ("v", "v", COMMAND, None),                    # Latin layout: Tk's own bindings already ran
+    ("Left", "", COMMAND, None),
+])
+def test_mac_command_chord_fires_its_edit_by_letter(overlay, monkeypatch, keysym, char, state,
+                                                    fires):
+    """Under a non-Latin layout ⌘V in the input box reached no binding (keysym "??"), so it
+    pasted nothing; the bind_all fallback fires the edit its letter stands for."""
+    import claude_overlay as co
+    monkeypatch.setattr(co, "IS_MAC", True)
+    fired = []
+    widget = types.SimpleNamespace(event_generate=lambda seq: fired.append(seq))
+    overlay._mac_chord_by_letter(
+        types.SimpleNamespace(keysym=keysym, char=char, state=state, widget=widget))
+    assert fired == ([fires] if fires else [])
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="⌘ chords are macOS-only")
+def test_mac_paste_by_letter_still_checks_for_an_image(overlay, monkeypatch):
+    """The fallback's <<Paste>> must reach the input box's image check once, and paste text
+    once when there is no image."""
+    assert "_mac_chord_by_letter" in overlay.root.bind_all("<Command-Key>")
+    probes, pastes = [], []
+    monkeypatch.setattr(overlay, "_clipboard_has_image", lambda: probes.append(1) or False)
+    tk_ = overlay.root.tk
+    tk_.eval("auto_load ::tk_textPaste")
+    tk_.eval("rename ::tk_textPaste ::_tk_textPaste_kept")   # never touch the real clipboard
+    tk_.createcommand("::tk_textPaste", lambda *a: pastes.append(1))
+    try:
+        overlay.entry.event_generate("<<Paste>>")
+    finally:
+        tk_.deletecommand("::tk_textPaste")
+        tk_.eval("rename ::_tk_textPaste_kept ::tk_textPaste")
+    assert (probes, pastes) == ([1], [1])
+
+
 def test_finish_turn_copy_adds_copy_button(overlay):
     """_finish_turn_copy() inserts one Copy button into the chat for a non-empty turn."""
     before = len(overlay.chat.window_names())

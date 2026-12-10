@@ -13,9 +13,10 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - **On a Mac typing in Zhuyin, Pinyin or another non-Latin input, ⌘C copies highlighted
-  chat text again.** Tk names the key from the active layout, so ⌘C arrived as an unnamed
-  key and the read-only chat swallowed it. The chat and your own messages now go by the
-  letter macOS types for the shortcut.
+  chat text again, and ⌘V pastes into the input box.** Tk names the key from the active
+  layout, so ⌘C and ⌘V arrived as an unnamed key that nothing answered. The overlay now
+  goes by the letter macOS types for the shortcut, for ⌘C, ⌘X, ⌘V and ⌘A; a pasted image
+  is still attached.
 
 ## [1.30.1] - 2026-12-08
 
