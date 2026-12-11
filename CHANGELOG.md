@@ -5,6 +5,29 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.31.0] - 2026-12-11
+
+On Windows the global hotkey hides the overlay reliably, and the overlay can now hide itself
+when unused or start hidden. Thanks to rohitsathish for both changes.
+
+### Added
+- **Auto-hide, off unless you turn it on.** Set `AUTO_HIDE_SECONDS` in `config.json` and the
+  overlay hides after that many seconds unused. It stays up while it has the keyboard or the
+  pointer, while Claude is replying, and while a screenshot is being taken; the hotkey brings
+  it back. A pin in the title bar, shown only with auto-hide on, holds it up. (#16)
+- **Start hidden.** `START_HIDDEN` in `config.json` (or `CLAUDE_OVERLAY_START_HIDDEN=1`)
+  starts the overlay with no window until you press the hotkey, for a launch at sign-in. (#16)
+
+### Fixed
+- **On Windows the hotkey's hide sticks.** Hiding the overlay no longer bounced it straight
+  back up, so presses no longer alternate between a flash and nothing. Holding the combo
+  counts as one press. (#15)
+- **On Windows the hotkey hides the overlay whenever you can see it,** not only while it has
+  the keyboard. When another always-on-top window covers it or it is off-screen, the hotkey
+  still brings it to you. On a Mac the hotkey works as before. (#15)
+- **A screenshot no longer brings a hidden overlay back.** A shot taken while the overlay was
+  hidden, or hidden with the hotkey during the shot, could put it back on screen. (#16)
+
 ## [1.30.2] - 2026-12-10
 
 On a Mac, the overlay has a Dock icon, and ⌘C, ⌘V, ⌘− and ⌘0 work while you type in Zhuyin,
