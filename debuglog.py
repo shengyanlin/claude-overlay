@@ -43,6 +43,13 @@ def dbg(kind, payload=None):
             if isinstance(inp, dict):
                 arg = " ".join(f"{k}={str(v)[:40]}" for k, v in list(inp.items())[:2])
             payload = f"{name} {arg}".strip()
+        elif kind == "approval" and isinstance(payload, dict):
+            # The card carries the whole proposed command (and Claude's reason). It is
+            # logged like a tool call — a short preview — because it reaches disk before
+            # the user has even answered, including commands they go on to deny.
+            cmd = str(payload.get("command") or "")
+            payload = (f"rid={payload.get('rid')} kind={payload.get('kind')} "
+                       f"command={cmd[:40]!r} ({len(cmd)} chars)")
         elif isinstance(payload, dict):
             payload = " ".join(f"{k}={v}" for k, v in payload.items())
         elif isinstance(payload, str):

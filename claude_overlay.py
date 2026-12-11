@@ -569,13 +569,15 @@ def _startup_permission_mode():
     over the config default; PERMISSION_MODE seeds the first launch (no saved state).
     A remembered unlock launches straight in the full-access mode, so the session is
     born bypass-capable when full access means bypassPermissions — a running session
-    can never be ELEVATED to bypass later (see worker._bypass_capable)."""
+    can never be ELEVATED to bypass later (see worker._bypass_capable). Full access is
+    auto mode where the machine's policy forbids bypass (see config.full_access_mode)."""
     ro = (PERMISSION_MODE == "plan")
     saved = _load_state().get("read_only")
     if isinstance(saved, bool):
         ro = saved
-    full = PERMISSION_MODE if PERMISSION_MODE != "plan" else "bypassPermissions"
-    return ro, ("plan" if ro else full)
+    if ro:
+        return ro, "plan"
+    return ro, full_access_mode(PERMISSION_MODE, POLICY_FORBIDS_BYPASS, POLICY_FORBIDS_AUTO)
 
 
 def _startup_provider():
@@ -693,6 +695,23 @@ def _cursor(name, corner=None):
     return _MAC_EDGE_CURSORS.get(corner) or _MAC_CURSORS.get(name, name)
 
 
+def _chord_letter(e):
+    """The letter of a Control/Command chord, lowercased. On a Mac with a non-Latin layout
+    active (Zhuyin, Pinyin, Kana…) Tk 9 names the key from that layout, so ⌘C arrives with
+    keysym "??" and matches no <Command-c>/<<Copy>> binding; its char is still "c", because
+    macOS types ⌘ shortcuts from the Latin layer."""
+    k = e.keysym.lower()
+    if IS_MAC and not (len(k) == 1 and k.isascii() and k.isalpha()):
+        k = (getattr(e, "char", "") or "").lower()
+    return k
+
+
+# What a ⌘ chord's letter stands for in a text field, when the layout hides the letter.
+_MAC_CHORD_EVENTS = {"c": "<<Copy>>", "x": "<<Cut>>", "v": "<<Paste>>", "a": "<<SelectAll>>"}
+# ⌘ zoom keys by the character typed: (Tk's name for the key on a Latin layout, zoom step).
+_MAC_ZOOM_KEYS = {"-": ("minus", -1), "0": ("0", 0), "=": ("equal", 1)}
+
+
 def round_rect(c, x1, y1, x2, y2, r, **kw):
     pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
            x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
@@ -741,10 +760,11 @@ class Overlay:
         self.share_visible = SHOW_IN_SCREEN_SHARE_DEFAULT   # True → overlay shows in screen shares
         # self.read_only was set above (worker launch); the toggle flips it via the
         # worker (confirmed async) and each confirmed change is persisted.
-        self._full_mode = (PERMISSION_MODE if PERMISSION_MODE != "plan"
-                           else "bypassPermissions")  # what Read-only OFF returns to: the
-                                                      # configured mode — unless that IS plan,
-                                                      # then the CLI default full-access mode
+        # What Read-only OFF returns to: the configured mode — unless that IS plan, then
+        # the full-access default (bypassPermissions, or auto where the policy forbids
+        # bypass; see config.full_access_mode).
+        self._full_mode = full_access_mode(PERMISSION_MODE, POLICY_FORBIDS_BYPASS,
+                                           POLICY_FORBIDS_AUTO)
         self.pending_shot = None
         self.pending_images: list = []
         self.pending_docs: list = []    # queued PDF/Word/PPT paths from the ⚙ picker —
@@ -1097,14 +1117,17 @@ class Overlay:
             self.root.bind_all("<TouchpadScroll>", self._on_touchpad_embedded, add="+")
         except tk.TclError:
             pass                                   # Tk 8.6: the wheel event covers both
-        # Launching an accessory app doesn't bring it forward by itself (there is no Dock
-        # tile to activate), so take the keyboard the way the hotkey path does — the
-        # window should be ready to type into the moment it appears, as on Windows.
+        # Take the keyboard the way the hotkey path does — the window should be ready to
+        # type into the moment it appears, as on Windows.
         self.root.after(160, lambda: (self._force_foreground(), self._safe_focus_entry()))
-        # An accessory app has no menu bar, so there is no Quit item to carry ⌘Q.
+        # Without a Dock tile (TASKBAR_BUTTON off) there is no menu bar to carry ⌘Q.
         self.root.bind_all("<Command-q>", lambda e: self.quit())
+        self.root.bind_all("<Command-Key>", self._mac_chord_by_letter, add="+")
         try:
             self.root.createcommand("::tk::mac::Quit", self.quit)
+            self.root.createcommand("::tk::mac::ReopenApplication",
+                                    lambda *a: self.root.after_idle(self._dock_reopen))
+            self.root.configure(menu=tk.Menu(self.root))   # not Tk's File ▸ Run Widget Demo…
         except Exception:
             pass
         # Without Screen Recording permission a capture doesn't fail — it comes back
@@ -1958,7 +1981,7 @@ class Overlay:
         if IS_MAC:
             # Nothing to stamp, but the same moments (every show/restore) are when Tk
             # re-applies its own window style — so re-assert ours: frameless, on every
-            # Space, beside full-screen apps. Needed with or without a status item.
+            # Space, beside full-screen apps. Needed with or without a Dock tile.
             configure_window()
             return
         if not TASKBAR_BUTTON:
@@ -1989,12 +2012,8 @@ class Overlay:
         (re)evaluates taskbar membership when a window is shown). The brief hide/show is a
         one-shot at launch, not on the streaming path."""
         if IS_MAC:
-            # The taskbar button's stand-in is a menu-bar icon: the overlay runs as an
-            # accessory app (the only kind allowed over full-screen apps), which has no
-            # Dock tile to click. It asks for the same thing the hotkey does.
+            # The Dock tile is the taskbar button (set_app_user_model_id); nothing to install.
             self._set_taskbar_button()
-            if TASKBAR_BUTTON:
-                install_status_item(self._hotkey_fired, tooltip="Claude Overlay")
             return
         if not TASKBAR_BUTTON:
             return
@@ -2320,6 +2339,7 @@ class Overlay:
         self._jump = None
         self._jump_shown = False
         self._jump_unread_drawn = None
+        self._jump_hid = False         # hidden since the last repaint (see _sb_set)
         self.scrollbar = tk.Canvas(wrap, width=self._sb_w, bg=T["bg"], highlightthickness=0,
                                    cursor="arrow", takefocus=0)
         # inset by the resize-edge thickness (px 6) so the right-edge resize strip (which is
@@ -2413,6 +2433,23 @@ class Overlay:
             self._sb_first, self._sb_last = 0.0, 1.0
         self._sb_redraw()
         self._update_jump()      # the view moved -> the jump pill may need to appear/disappear
+        # macOS: Tk paints every widget of a window into one shared bitmap, and a Text moves
+        # its lines by copying its own pixels, so it copies the jump pill floating over it too
+        # and never repaints the copies: the pill's old positions pile up as stripes, one per
+        # wheel step. Repaint the whole Text on every view change while the pill is up, and
+        # once more after it goes away (the last step, or a click on it, hides it before Tk
+        # draws that step). Windows and X11 give each widget its own window, so their copy
+        # never includes a sibling. The Expose does not call yscrollcommand again.
+        if IS_MAC and (self._jump_shown or self._jump_hid):
+            self._repaint_chat()
+
+    def _repaint_chat(self):
+        try:
+            self.chat.event_generate("<Expose>", x=0, y=0, width=self.chat.winfo_width(),
+                                     height=self.chat.winfo_height())
+            self._jump_hid = False
+        except Exception:
+            pass
 
     def _sb_geom(self):
         """Return (height, thumb_top_px, thumb_bottom_px) honouring a minimum thumb size, or
@@ -2543,6 +2580,7 @@ class Overlay:
                              x=-(self._sb_w + self.px(14)), y=-self.px(10))
             elif self._jump_shown:
                 cv.place_forget()
+                self._jump_hid = True
         except Exception:
             pass
         self._jump_shown = want
@@ -2581,6 +2619,8 @@ class Overlay:
         if IS_MAC:
             self.entry.bind("<Command-v>", self._on_paste)
             self.entry.bind("<Command-V>", self._on_paste)
+            # and the <<Paste>> _mac_chord_by_letter fires for a ⌘V Tk could not name
+            self.entry.bind("<<Paste>>", self._on_paste)
         self.entry.bind("<FocusIn>", self._ph_out)
         self.entry.bind("<FocusOut>", self._ph_in)
         self.entry.bind("<FocusIn>", self._precapture_soon, add="+")
@@ -4071,6 +4111,10 @@ class Overlay:
         self._zoomables = live
         self._jump_unread_drawn = None      # font scaled -> the pill must be re-measured
         self._update_jump()
+        # Re-fitted embeds can shift the lines under the pill without moving the top of the
+        # view enough for Tk to call yscrollcommand (see _sb_set).
+        if IS_MAC and self._jump_shown:
+            self._repaint_chat()
 
     def _on_chat_configure(self, e):
         """The chat's embedded canvases (user bubbles, tables) are sized to the chat width when
@@ -4238,10 +4282,48 @@ class Overlay:
         if (self._turn_raw or "").strip():
             self._set_task_badge(True)
 
+    def _mac_chord_by_letter(self, e):
+        """Last stop (bind_all) for a ⌘ chord: under Zhuyin & co. Tk names the key "??"
+        (see _chord_letter), so no <Command-v> or Text <<Paste>>/<<Copy>>/… binding fired.
+        Fire the edit its letter stands for; re-sending the key would only be named "??"
+        again."""
+        if self._mac_zoom_by_char(e):
+            return "break"
+        k = _chord_letter(e)
+        # Latin layout: Tk's own bindings had their turn. ⇧/⌃/⌥ (0x1/0x4/0x10) held: not these.
+        if k == e.keysym.lower() or e.state & 0x15:
+            return
+        ev = _MAC_CHORD_EVENTS.get(k)
+        if ev:
+            try:
+                e.widget.event_generate(ev)
+            except Exception:
+                pass
+
+    def _mac_zoom_by_char(self, e):
+        """⌘−/⌘0/⌘= by the character typed: under Zhuyin & co. Tk names ⌘− and ⌘0 "??",
+        so <Command-minus>/<Command-0> never fire. A key Tk does name (a Latin layout) is
+        left to those bindings. "break" when it zoomed."""
+        name, step = _MAC_ZOOM_KEYS.get(getattr(e, "char", ""), (None, None))
+        if IS_MAC and name and e.keysym != name and e.state & 0x8 and not e.state & 0x15:
+            return self._zoom_evt(step)
+
     # ── chat rendering (main thread only) ──
     def _readonly_keys(self, e):
-        if (e.state & 0x4) and e.keysym.lower() in ("c", "a"):
-            return
+        # Copy and select-all must reach Text's own <<Copy>>/<<SelectAll>> bindings. Those fire
+        # on Control on Windows but on Command on macOS, which Tk reports as Mod1 (0x8); with
+        # Control alone, ⌘C/⌘A fell through to the "break" below and a highlighted reply could
+        # not be copied on a Mac. Mod1 is not tested off the Mac, where 0x8 means NumLock.
+        mods = 0x4 | 0x8 if IS_MAC else 0x4
+        k = _chord_letter(e) if e.state & mods else ""
+        if k in ("c", "a"):
+            if k == e.keysym.lower():
+                return
+            # Non-Latin layout (see _chord_letter): no Text binding recognises the key, so fire it.
+            self.chat.event_generate("<<Copy>>" if k == "c" else "<<SelectAll>>")
+            return "break"
+        if self._mac_zoom_by_char(e):    # the chat's own zoom bindings missed it, same reason
+            return "break"
         if e.keysym in ("Up", "Down", "Left", "Right", "Prior", "Next", "Home", "End"):
             self.root.after_idle(self._sync_follow)   # keyboard scrolling is a user gesture too
             return
@@ -4492,12 +4574,14 @@ class Overlay:
         c.bind("<ButtonRelease-1>", on_release)
         c.bind("<Control-c>", on_ctrl_c)
         c.bind("<Control-C>", on_ctrl_c)
+        def on_cmd_key(e):   # by letter, not keysym: ⌘C's keysym is "??" under Zhuyin (_chord_letter)
+            return on_ctrl_c() if _chord_letter(e) == "c" else None
+
         if IS_MAC:
-            c.bind("<Command-c>", on_ctrl_c)
-            c.bind("<Command-C>", on_ctrl_c)
+            c.bind("<Command-Key>", on_cmd_key)
         # Exposed for the same reason as _copy_btn's: Tk drops a synthesised <Button-1> on a
         # withdrawn widget and the suite runs withdrawn, so a test must call the handlers itself.
-        c._on_click, c._on_ctrl_c = on_click, on_ctrl_c
+        c._on_click, c._on_ctrl_c, c._on_cmd_key = on_click, on_ctrl_c, on_cmd_key
         c._select_chars, c._sel_text = select_chars, sel_text
         c._on_press, c._on_motion, c._on_release = on_press, on_motion, on_release
         c.bind("<MouseWheel>", self._fwd_wheel)   # embedded widget must not swallow the scroll
@@ -6875,6 +6959,14 @@ class Overlay:
         elif changed and ro:
             self.add_sys("🔒 Read-only: Claude can see your screen, read files, and "
                          "answer — but won't edit anything or run commands.")
+        elif changed and mode == "auto":
+            self.add_sys("⚡ Full access (auto): Claude can now edit files and run commands "
+                         "without asking you; a separate safety model checks what needs "
+                         "permission before it runs. Flip Read-only back on any time.")
+        elif changed and mode in ("default", "acceptEdits"):
+            self.add_sys(f"⚡ Full access ({mode}): Claude can now edit files and run "
+                         "commands; a command that needs to run outside the sandbox asks "
+                         "you first. Flip Read-only back on any time.")
         elif changed:
             self.add_sys(f"⚡ Full access ({mode}): Claude can now edit files and run "
                          "commands without asking. Flip Read-only back on any time.")
@@ -7090,6 +7182,15 @@ class Overlay:
         self._force_foreground()     # hotkey path: WE initiate activation, push past the fg lock
         self._raise_to_front(focus=True)   # lift above topmost peers + focus the input
         self.root.after(60, self._apply_region)
+
+    def _dock_reopen(self):
+        """A click on the Dock tile only ever shows: macOS has already brought the overlay
+        forward by then, so the hotkey's toggle would read that as "hide". It waits out a
+        screenshot, which has the window out of the picture on purpose."""
+        if getattr(self, "_capturing", False):
+            self.root.after(100, self._dock_reopen)
+        else:
+            self._show_window()
 
     def toggle_visible(self):
         # Hidden → always show. Visible → hide whenever the user can SEE the overlay, focused
@@ -8270,7 +8371,11 @@ class Overlay:
         elif kind == "approval":
             self._approval_card(payload if isinstance(payload, dict) else {})
         elif kind == "approval_resolved":
-            self._retire_approval(payload, "— answered by Codex's reviewer")
+            if isinstance(payload, dict):     # the worker says how it ended (timed out, withdrawn)
+                self._retire_approval(payload.get("rid"), str(payload.get("note") or ""))
+            else:
+                self._retire_approval(payload, "— answered by Codex's reviewer")
+            self._approval_status()
         elif kind == "turn_done":
             self._md_finalize()          # the turn ended → give the last line full block styling
             self._finish_turn_copy()     # then a Copy button under the reply
@@ -8518,7 +8623,13 @@ class Overlay:
     # ── Codex approvals ──
     _APPROVAL_HEADS = {"command": "Codex wants to run a command",
                        "files": "Codex wants to change files",
-                       "permissions": "Codex wants extra permissions"}
+                       "permissions": "Codex wants extra permissions",
+                       # Claude, on a machine whose policy sandboxes its commands (see
+                       # worker._ask_unsandboxed). One command, one answer: no session-wide
+                       # allow, which would be the blanket approval the card replaces.
+                       "unsandboxed": "Claude wants to run this outside the sandbox"}
+    _APPROVAL_CHOICES = (("Allow", "accept"), ("Allow for this session", "session"),
+                         ("Deny", "decline"))
 
     def _approval_card(self, info):
         """An in-chat card for a Codex approval request: what it wants, why, and three
@@ -8543,7 +8654,14 @@ class Overlay:
         if info.get("grant_root"):
             detail = (detail + "\n" if detail else "") + f"write access to {info['grant_root']}"
         if detail:
-            tk.Label(card, text=self._clip_bubble(detail), bg=bg, fg=T["text"], font=self.f_mono,
+            # Verbatim, not _clip_bubble: that breaks long unbroken runs with spaces (for the
+            # chat's wrap speed), and a card must show the exact path or URL that Allow
+            # approves. A Label wraps a long word by itself. It keeps the first 2000
+            # characters, and says plainly how much of what is being approved isn't shown.
+            shown = detail[:2000]
+            if len(detail) > 2000:
+                shown += f"\n[{len(detail) - 2000:,} more characters not shown]"
+            tk.Label(card, text=shown, bg=bg, fg=T["text"], font=self.f_mono,
                      anchor="w", justify="left", wraplength=wrap
                      ).pack(fill="x", padx=self.px(10), pady=self.px(2))
         why = info.get("reason") or (f"in {info['cwd']}" if info.get("cwd") else "")
@@ -8553,9 +8671,11 @@ class Overlay:
                      ).pack(fill="x", padx=self.px(10), pady=(0, self.px(2)))
         row = tk.Frame(card, bg=bg)
         row.pack(fill="x", padx=self.px(10), pady=(self.px(4), self.px(9)))
-        for text, decision, fill, fg in (("Allow", "accept", T["accent"], T["on_accent"]),
-                                         ("Allow for this session", "session", T["field"], T["text"]),
-                                         ("Deny", "decline", T["field"], T["err"])):
+        for text, decision in self._APPROVAL_CHOICES:
+            if decision == "session" and info.get("kind") == "unsandboxed":
+                continue
+            fill, fg = {"accept": (T["accent"], T["on_accent"]),
+                        "decline": (T["field"], T["err"])}.get(decision, (T["field"], T["text"]))
             b = tk.Label(row, text=text, bg=fill, fg=fg, font=self.f_small, cursor="hand2",
                          padx=self.px(10), pady=self.px(3), highlightthickness=1,
                          highlightbackground=T["border"])
@@ -8577,11 +8697,17 @@ class Overlay:
         try:
             self.worker.respond_approval(rid, decision)
         except Exception as e:
-            self.add_err(f"Couldn't answer Codex: {type(e).__name__}: {e}")
+            who = "Codex" if self.provider == "codex" else "Claude"
+            self.add_err(f"Couldn't answer {who}: {type(e).__name__}: {e}")
             return
         self._retire_approval(rid, {"accept": "✓ Allowed", "session": "✓ Allowed for this session",
                                     "decline": "✕ Denied"}.get(decision, decision))
-        self._set_status("thinking…" if self.busy else "")
+        self._approval_status()
+
+    def _approval_status(self):
+        """The status line once a card is settled: still waiting while another card is up."""
+        self._set_status("waiting for your approval…" if self._approval_cards
+                         else "thinking…" if self.busy else "")
 
     def _retire_approval(self, rid, text):
         """Replace a card's buttons with what happened to it. Idempotent."""
@@ -8616,8 +8742,6 @@ class Overlay:
                 self._keyboard.unhook_all()
         except Exception:
             pass
-        if IS_MAC:
-            remove_status_item()
         try:
             self.worker.interrupt()      # stop any in-flight turn so it can close cleanly
         except Exception:

@@ -188,6 +188,84 @@ def test_approval_card_answers_and_retires(overlay):
     assert overlay._approval_cards == {}
 
 
+def _card_labels(card):
+    out = []
+    for w in card.winfo_children():
+        if isinstance(w, tk.Label):
+            out.append(w.cget("text"))
+        else:
+            out += [b.cget("text") for b in w.winfo_children() if isinstance(b, tk.Label)]
+    return out
+
+
+def test_claude_asks_before_a_command_leaves_the_sandbox(overlay):
+    # Claude mode, on a machine whose policy sandboxes its commands: the card names the
+    # command and offers Allow / Deny — no session-wide allow.
+    overlay._handle("approval", {"rid": "claude-1", "kind": "unsandboxed",
+                                 "command": "open ~/Desktop", "reason": "Open the Desktop folder"})
+    labels = _card_labels(overlay._approval_cards["claude-1"]["card"])
+    assert "Claude wants to run this outside the sandbox" in labels
+    assert "open ~/Desktop" in labels and "Open the Desktop folder" in labels
+    assert "Allow" in labels and "Deny" in labels
+    assert "Allow for this session" not in labels
+    overlay._answer_approval("claude-1", "accept")
+    assert ("respond_approval", ("claude-1", "accept")) in overlay.worker.calls
+    assert overlay._approval_cards == {}
+
+
+def test_a_codex_card_keeps_its_session_wide_allow(overlay):
+    overlay.switch_provider("codex")
+    overlay._handle("approval", {"rid": 4, "kind": "command", "command": "x"})
+    assert "Allow for this session" in _card_labels(overlay._approval_cards[4]["card"])
+
+
+def test_a_card_the_worker_timed_out_says_so(overlay):
+    overlay._handle("approval", {"rid": "claude-2", "kind": "unsandboxed", "command": "x"})
+    entry = overlay._approval_cards["claude-2"]
+    overlay._handle("approval_resolved", {"rid": "claude-2", "note": "— no answer, so it didn't run"})
+    assert overlay._approval_cards == {}
+    assert entry["status"].cget("text") == "— no answer, so it didn't run"
+    assert not any(c[0] == "respond_approval" for c in overlay.worker.calls)
+
+
+def test_a_card_says_how_much_of_a_long_command_it_hides(overlay):
+    # Allow approves the whole command; the card shows 2000 characters of it.
+    cmd = "osascript -e '" + "a = 1; " * 400 + "'"          # well past 2000 characters
+    overlay._handle("approval", {"rid": "claude-3", "kind": "unsandboxed", "command": cmd})
+    labels = _card_labels(overlay._approval_cards["claude-3"]["card"])
+    assert any(f"[{len(cmd) - 2000:,} more characters not shown]" in t for t in labels)
+    overlay._handle("approval", {"rid": "claude-4", "kind": "unsandboxed", "command": "ls"})
+    assert not any("not shown" in t
+                   for t in _card_labels(overlay._approval_cards["claude-4"]["card"]))
+
+
+def test_a_card_shows_a_long_path_exactly_as_it_will_run(overlay):
+    # No spaces injected into a long unbroken run: what is shown is what Allow approves.
+    path = "/Users/x/" + "a" * 300 + "/report.pptx"
+    overlay._handle("approval", {"rid": "claude-5", "kind": "unsandboxed",
+                                 "command": f"open {path}"})
+    assert f"open {path}" in _card_labels(overlay._approval_cards["claude-5"]["card"])
+
+
+def test_unlocking_into_default_says_sandbox_exits_still_ask(overlay):
+    overlay.read_only = True
+    overlay._paint_ro_toggle()
+    before = chat_text(overlay)
+    overlay._apply_permission_mode("default")
+    added = chat_text(overlay)[len(before):]
+    assert "outside the sandbox asks you first" in added
+    assert "without asking" not in added
+
+
+def test_the_status_line_waits_while_any_card_is_still_up(overlay):
+    overlay._handle("approval", {"rid": "claude-6", "kind": "unsandboxed", "command": "a"})
+    overlay._handle("approval", {"rid": "claude-7", "kind": "unsandboxed", "command": "b"})
+    overlay._answer_approval("claude-6", "decline")
+    assert overlay.busy_lbl.cget("text") == "waiting for your approval…"
+    overlay._handle("approval_resolved", {"rid": "claude-7", "note": "— withdrawn"})
+    assert overlay.busy_lbl.cget("text") != "waiting for your approval…"
+
+
 def test_approval_resolved_elsewhere_and_expiry(overlay):
     overlay.switch_provider("codex")
     overlay._handle("approval", {"rid": 1, "kind": "files", "files": ["a.txt"]})

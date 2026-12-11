@@ -8,6 +8,7 @@ No network, no CLI, no GUI.
 """
 
 import asyncio
+import json
 import queue
 import pytest
 
@@ -846,6 +847,126 @@ class TestAllowTool:
             pytest.skip("SDK has no PermissionResultDeny")
         result = asyncio.run(w._allow_tool("AskUserQuestion", {}, None))
         assert "question" in (result.message or "").lower()
+
+
+# ---------------------------------------------------------------------------
+# 5b-2. A command that asks to leave the sandbox goes to the user, on a card
+# ---------------------------------------------------------------------------
+
+_UNSANDBOXED = {"command": "open ~/Desktop", "description": "Open the Desktop folder",
+                "dangerouslyDisableSandbox": True}
+
+
+def _ask_and_answer(w, answer, input_data=_UNSANDBOXED):
+    """Run _allow_tool for a call that wants out of the sandbox and answer its card the way
+    the UI would (respond_approval, which hops onto the worker's loop). Returns the
+    permission result and the card the UI was sent."""
+    async def go():
+        w._loop = asyncio.get_running_loop()
+        task = asyncio.ensure_future(w._allow_tool("Bash", dict(input_data), None))
+        await asyncio.sleep(0)                       # let it post the card and start waiting
+        kind, card = w.ui.get_nowait()
+        assert kind == "approval"
+        if answer is not None:
+            w.respond_approval(card["rid"], answer)
+        return await task, card
+    return asyncio.run(go())
+
+
+@pytest.mark.skipif(worker_module.PermissionResultDeny is None,
+                    reason="SDK has no PermissionResultDeny; the card needs a way to say no")
+class TestUnsandboxedApproval:
+
+    def test_the_card_shows_the_command_and_allow_runs_it(self):
+        w = make_worker()
+        w._permission_mode = "default"
+        result, card = _ask_and_answer(w, "accept")
+        assert isinstance(result, worker_module.PermissionResultAllow)
+        assert card["kind"] == "unsandboxed"
+        assert card["command"] == "open ~/Desktop"
+        assert card["reason"] == "Open the Desktop folder"
+        assert w._approvals == {}
+
+    def test_deny_stops_the_command_and_tells_the_model_not_to_retry(self):
+        w = make_worker()
+        w._permission_mode = "default"
+        result, _ = _ask_and_answer(w, "decline")
+        assert isinstance(result, worker_module.PermissionResultDeny)
+        assert "retry" in result.message
+
+    def test_only_allow_runs_it(self):
+        # The card offers Allow and Deny. Anything else — including Codex's "session",
+        # should a card ever send it — is not an allow, and grants nothing for later calls.
+        w = make_worker()
+        w._permission_mode = "default"
+        result, _ = _ask_and_answer(w, "session")
+        assert isinstance(result, worker_module.PermissionResultDeny)
+        again, card = _ask_and_answer(w, "accept")       # the next command asks again
+        assert card["kind"] == "unsandboxed"
+        assert isinstance(again, worker_module.PermissionResultAllow)
+
+    def test_every_command_gets_its_own_card(self):
+        w = make_worker()
+        w._permission_mode = "default"
+        _, first = _ask_and_answer(w, "accept")
+        _, second = _ask_and_answer(w, "accept")
+        assert first["rid"] != second["rid"]
+
+    def test_a_sandboxed_command_is_not_asked_about(self):
+        w = make_worker()
+        w._permission_mode = "default"
+        for data in ({"command": "ls"}, {"command": "ls", "dangerouslyDisableSandbox": False}):
+            result = asyncio.run(w._allow_tool("Bash", data, None))
+            assert isinstance(result, worker_module.PermissionResultAllow)
+        assert w.ui.empty()
+
+    def test_read_only_refuses_without_a_card(self):
+        # Plan mode denies every escalation; stepping out of the sandbox is one, and the
+        # user must not be handed a card that could lift read-only.
+        w = make_worker()
+        w._permission_mode = "plan"
+        result = asyncio.run(w._allow_tool("Bash", dict(_UNSANDBOXED), None))
+        assert isinstance(result, worker_module.PermissionResultDeny)
+        assert w.ui.empty()
+
+    def test_an_unanswered_card_declines_itself(self, monkeypatch):
+        monkeypatch.setattr(worker_module, "APPROVAL_TIMEOUT", 0.01)
+        w = make_worker()
+        w._permission_mode = "default"
+        result, card = _ask_and_answer(w, None)
+        assert isinstance(result, worker_module.PermissionResultDeny)
+        kind, payload = w.ui.get_nowait()
+        assert kind == "approval_resolved" and payload["rid"] == card["rid"]
+        assert w._approvals == {}
+
+    def test_the_card_gives_up_before_the_idle_budget_does(self):
+        # Nothing streams while a card is up. If the card outlived TOOL_IDLE_TIMEOUT the
+        # turn loop would call the transport dead and reconnect under the user's cursor.
+        assert 0 < config.APPROVAL_TIMEOUT < config.TOOL_IDLE_TIMEOUT
+
+    def test_a_turn_that_ends_declines_its_pending_cards(self):
+        w = make_worker()
+        w._permission_mode = "default"
+
+        async def go():
+            w._loop = asyncio.get_running_loop()
+            task = asyncio.ensure_future(w._allow_tool("Bash", dict(_UNSANDBOXED), None))
+            await asyncio.sleep(0)
+            w._drop_approvals()                      # what _run_turn's finally does
+            return await task
+        assert isinstance(asyncio.run(go()), worker_module.PermissionResultDeny)
+        assert w._approvals == {}
+
+    def test_a_late_answer_is_ignored(self):
+        w = make_worker()
+        w.respond_approval("claude-9", "accept")     # no loop yet: nothing to answer
+
+        async def go():
+            w._loop = asyncio.get_running_loop()
+            w.respond_approval("claude-9", "accept")  # a card that is already gone
+            await asyncio.sleep(0)
+        asyncio.run(go())
+        assert w._approvals == {}
 
 
 # ---------------------------------------------------------------------------
@@ -1744,3 +1865,267 @@ class TestEmitQuota:
         w._dispatch_inner(RateLimitEvent(_FakeRateLimitInfo(utilization=0.9)), {})
         (kind, payload), = _drain(w.ui)
         assert kind == "quota" and payload["utilization"] == 0.9
+
+
+# ---------------------------------------------------------------------------
+# Auto mode asked for but not granted → say why the cards are back
+# ---------------------------------------------------------------------------
+
+class TestNoteMode:
+
+    def test_auto_refused_is_said_once(self):
+        w = make_worker()
+        w._permission_mode = "auto"
+        w._note_mode({"permissionMode": "default"})
+        w._note_mode({"permissionMode": "default"})    # the next turn's init: no repeat
+        notes = [p for k, p in _drain(w.ui) if k == "system"]
+        assert len(notes) == 1
+        assert "Auto mode isn't available" in notes[0]
+        assert "'default'" in notes[0]
+        assert "card" in notes[0]
+
+    @pytest.mark.parametrize("asked, got", [
+        ("auto", "auto"),                  # granted
+        ("plan", "plan"),                  # read-only, not an auto request
+        ("default", "default"),
+        ("bypassPermissions", "default"),  # the old fallback is not this note's business
+        ("auto", None),                    # an init without the field says nothing
+        ("auto", ""),
+    ])
+    def test_quiet_otherwise(self, asked, got):
+        w = make_worker()
+        w._permission_mode = asked
+        w._note_mode({"permissionMode": got} if got is not None else {})
+        assert _drain(w.ui) == []
+
+
+def test_an_sdk_that_cannot_deny_keeps_the_command_in_the_sandbox(monkeypatch):
+    # Without PermissionResultDeny there is no card (it couldn't say no). The call must not
+    # be approved as sent: it is allowed only with the flag cleared, so it stays sandboxed.
+    monkeypatch.setattr(worker_module, "PermissionResultDeny", None)
+    w = make_worker()
+    w._permission_mode = "default"
+    result = asyncio.run(w._allow_tool("Bash", dict(_UNSANDBOXED), None))
+    assert isinstance(result, worker_module.PermissionResultAllow)
+    assert result.updated_input["dangerouslyDisableSandbox"] is False
+    assert result.updated_input["command"] == _UNSANDBOXED["command"]
+    assert w.ui.empty()
+
+
+class _AutoRejectingClient:
+    """set_permission_mode raises ONLY for auto — an account or model without auto mode."""
+    def __init__(self):
+        self.calls = []
+
+    async def set_permission_mode(self, mode):
+        self.calls.append(mode)
+        if mode == "auto":
+            raise Exception("Cannot set permission mode to auto: auto mode isn't "
+                            "available in this session. Restart Claude Code to check again.")
+
+
+def test_unlocking_into_a_refused_auto_lands_on_default_not_plan():
+    w = make_worker()
+    w._permission_mode = "plan"
+    c = _AutoRejectingClient()
+    asyncio.run(w._do_set_permission_mode(c, "auto"))
+    assert c.calls == ["auto", "default"]
+    assert w._permission_mode == "default"
+    events = _drain(w.ui)
+    assert ("permission_mode", "default") in events
+    assert not any(k == "error" for k, _ in events)
+    notes = [p for k, p in events if k == "system"]
+    assert len(notes) == 1 and "card" in notes[0]
+    w._permission_mode = "plan"                      # lock again, unlock again: refused again
+    asyncio.run(w._do_set_permission_mode(c, "auto"))
+    w._note_mode({"permissionMode": "default"})
+    assert not any(k == "system" for k, _ in _drain(w.ui))   # no second note for old news
+
+
+def test_a_flagged_call_from_another_tool_is_not_a_shell_card():
+    w = make_worker()
+    w._permission_mode = "default"
+    result = asyncio.run(w._allow_tool("mcp__x__run", {"dangerouslyDisableSandbox": True,
+                                                        "query": "q"}, None))
+    assert isinstance(result, worker_module.PermissionResultAllow)
+    assert w.ui.empty()
+
+
+@pytest.mark.skipif(worker_module.PermissionResultDeny is None, reason="needs the card")
+def test_a_withdrawn_request_retires_its_card():
+    w = make_worker()
+    w._permission_mode = "default"
+
+    async def go():
+        w._loop = asyncio.get_running_loop()
+        task = asyncio.ensure_future(w._allow_tool("Bash", dict(_UNSANDBOXED), None))
+        await asyncio.sleep(0)
+        kind, card = w.ui.get_nowait()
+        assert kind == "approval"
+        task.cancel()                      # what the SDK does when the CLI withdraws it
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return card
+    card = asyncio.run(go())
+    kind, payload = w.ui.get_nowait()
+    assert kind == "approval_resolved" and payload["rid"] == card["rid"]
+    assert "withdrawn" in payload["note"]
+    assert w._approvals == {}
+
+
+class _FlakyAutoClient:
+    """The first set_permission_mode call fails the way the SDK reports it, then all work."""
+    def __init__(self, error="Control request timeout: set_permission_mode"):
+        self.calls, self.error = [], error
+
+    async def set_permission_mode(self, mode):
+        self.calls.append(mode)
+        if len(self.calls) == 1:
+            raise Exception(self.error)
+
+
+@pytest.mark.parametrize("error", [
+    "Control request timeout: set_permission_mode",                       # the SDK's own
+    "Cannot set permission mode to auto: auto mode availability is not known yet",
+    "internal error",
+])
+def test_an_undecided_failure_picking_auto_is_not_taken_for_a_refusal(error):
+    # None of these says auto is unavailable: no fallback to "default" (that would drop
+    # the safety review). The CLI is put back in plan (it may have switched before the
+    # answer was lost), the error shows, Read-only stays, and trying again works.
+    w = make_worker()
+    w._permission_mode = "plan"
+    c = _FlakyAutoClient(error)
+    asyncio.run(w._do_set_permission_mode(c, "auto"))
+    assert c.calls == ["auto", "plan"]
+    assert w._permission_mode == "plan"
+    events = _drain(w.ui)
+    assert any(k == "error" for k, _ in events)
+    assert ("permission_mode", "plan") in events
+    assert not any(k == "system" for k, _ in events)
+    asyncio.run(w._do_set_permission_mode(c, "auto"))      # the second try goes through
+    assert w._permission_mode == "auto"
+
+
+def test_read_only_stays_plain_plan_mode_after_auto():
+    # Claude Code's classifier must not answer requests inside plan mode for the overlay,
+    # or Read-only's refusal in _allow_tool could be settled before it runs.
+    opts = make_worker()._make_options()
+    assert json.loads(opts.settings) == {"useAutoModeDuringPlan": False}
+
+
+@pytest.mark.skipif(worker_module.PermissionResultDeny is None, reason="needs the card")
+def test_powershell_asking_to_leave_the_sandbox_gets_the_card_too():
+    w = make_worker()
+    w._permission_mode = "default"
+
+    async def go():
+        w._loop = asyncio.get_running_loop()
+        task = asyncio.ensure_future(w._allow_tool(
+            "PowerShell", {"command": "Start-Process x", "dangerouslyDisableSandbox": True},
+            None))
+        await asyncio.sleep(0)
+        kind, card = w.ui.get_nowait()
+        assert kind == "approval" and card["command"] == "Start-Process x"
+        w.respond_approval(card["rid"], "decline")
+        return await task
+    assert isinstance(asyncio.run(go()), worker_module.PermissionResultDeny)
+
+
+def test_a_cli_too_old_for_auto_relaunches_once_in_default(monkeypatch):
+    w = make_worker()
+    w._permission_mode = "auto"
+    launched = []
+
+    class _Refusing:
+        def __init__(self, options):
+            launched.append(options.permission_mode)
+            self.mode = options.permission_mode
+
+        async def connect(self):
+            if self.mode == "auto":
+                w._stderr_tail.append("error: option '--permission-mode <mode>' argument "
+                                      "'auto' is invalid. Allowed choices are default, plan.")
+                raise RuntimeError("Command failed with exit code 1")
+
+    monkeypatch.setattr(worker_module, "ClaudeSDKClient", _Refusing)
+    monkeypatch.setattr(worker_module.authstate, "signature", lambda block=False: None)
+
+    async def no_fix():
+        return None
+    monkeypatch.setattr(w, "_fix_rejected_effort_flag", no_fix)
+    monkeypatch.setattr(w, "_emit_usage", no_fix)
+
+    async def go():
+        w._loop = asyncio.get_running_loop()
+        return await w._open_once()
+    assert asyncio.run(go()) is True
+    assert launched == ["auto", "default"]
+    assert w._permission_mode == "default"
+    notes = [p for k, p in _drain(w.ui) if k == "system"]
+    assert len(notes) == 1 and "too old for auto mode" in notes[0]
+
+
+def test_a_late_answer_to_a_settled_card_is_a_quiet_no_op():
+    w = make_worker()
+    w._settle_approval("claude-404", "accept")       # must not raise
+    assert w._approvals == {} and w.ui.empty()
+
+
+def test_when_even_the_resync_fails_the_worker_relaunches_in_the_reported_mode():
+    w = make_worker()
+    w._permission_mode = "plan"
+    reconnects = []
+
+    async def fake_reconnect(note=None):
+        reconnects.append((note, w._permission_mode))
+    w._reconnect = fake_reconnect
+
+    class _AllFail:
+        async def set_permission_mode(self, mode):
+            raise Exception(f"Control request timeout: set_permission_mode ({mode})")
+    asyncio.run(w._do_set_permission_mode(_AllFail(), "auto"))
+    assert len(reconnects) == 1 and reconnects[0][1] == "plan"
+    assert w._permission_mode == "plan"
+    errors = [p for k, p in _drain(w.ui) if k == "error"]
+    assert len(errors) == 1 and "(auto)" in errors[0]   # the switch's error, not the resync's
+
+
+def test_a_lost_fallback_after_a_refusal_is_recovered_too():
+    # Auto refused, the fallback to "default" then times out (it may have applied): the
+    # CLI is put back in plan, the toggle stays Read-only, and nothing claims "default".
+    w = make_worker()
+    w._permission_mode = "plan"
+
+    class _RefuseThenTimeout:
+        def __init__(self):
+            self.calls = []
+
+        async def set_permission_mode(self, mode):
+            self.calls.append(mode)
+            if mode == "auto":
+                raise Exception("Cannot set permission mode to auto: auto mode is turned "
+                                "off in this computer's managed settings.")
+            if mode == "default":
+                raise Exception("Control request timeout: set_permission_mode")
+    c = _RefuseThenTimeout()
+    asyncio.run(w._do_set_permission_mode(c, "auto"))
+    assert c.calls == ["auto", "default", "plan"]
+    assert w._permission_mode == "plan"
+    events = _drain(w.ui)
+    assert ("permission_mode", "plan") in events
+    assert ("permission_mode", "default") not in events
+    assert any(k == "error" for k, _ in events)
+
+
+@pytest.mark.parametrize("text, refused", [
+    ("Cannot set permission mode to auto: auto mode is turned off in this computer's "
+     "managed settings.", True),
+    ("Cannot set permission mode to auto: auto mode is off while fast mode is on.", True),
+    ("Cannot transition to auto mode: gate is not enabled", True),
+    ("Cannot set permission mode to auto: auto mode availability is not known yet", False),
+    ("Control request timeout: set_permission_mode", False),
+    ("", False),
+])
+def test_what_counts_as_a_refusal(text, refused):
+    assert worker_module._auto_refused(Exception(text)) is refused

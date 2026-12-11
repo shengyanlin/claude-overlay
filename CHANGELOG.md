@@ -3,6 +3,92 @@
 All notable changes to Claude Overlay are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.30.2] - 2026-12-10
+
+On a Mac, the overlay has a Dock icon, and ⌘C, ⌘V, ⌘− and ⌘0 work while you type in Zhuyin,
+Pinyin or another non-Latin input.
+
+### Changed
+- **On a Mac the overlay has a Dock icon, like its taskbar button on Windows.** Clicking it
+  brings the overlay up, even when it was hidden. It replaces the menu-bar icon, which a
+  crowded menu bar can push behind the notch. Full-screen apps work as before: the overlay
+  floats over them on a second display, and not on the main display, with or without the
+  Dock icon. `TASKBAR_BUTTON: false` takes the Dock icon away again. (#21)
+
+### Fixed
+- **On a Mac typing in Zhuyin, Pinyin or another non-Latin input, ⌘C copies highlighted
+  chat text again, and ⌘V pastes into the input box.** Tk names the key from the active
+  layout, so ⌘C and ⌘V arrived as an unnamed key that nothing answered. The overlay now
+  goes by the letter macOS types for the shortcut, for ⌘C, ⌘X, ⌘V and ⌘A; a pasted image
+  is still attached. ⌘− and ⌘0 zoom again too (⌘+ and ⌘= already did). (#21)
+
+## [1.30.1] - 2026-12-08
+
+On a Mac, scrolling the chat no longer leaves stripes of the "↓ New output" button behind.
+
+### Fixed
+- **On a Mac, the "↓ New output" button no longer leaves stripes across the chat when you
+  scroll.** Tk on a Mac moves the chat's lines by copying its pixels, and it copied the
+  button floating over them too, so each wheel step left another copy of it above. The
+  chat now repaints while the button is up, and once more after it goes away.
+
+## [1.30.0] - 2026-12-07
+
+On a Mac whose policy sandboxes Claude Code, Claude can open folders and drive your apps
+again, and ⌘C copies the text you highlight in a reply.
+
+### Fixed
+- **⌘C copies the text you highlight in a reply on a Mac, and ⌘A selects the chat's
+  text.** The chat swallows typing to stay read-only and let only Control+C/A through,
+  which is the copy chord on Windows. On a Mac the chord is Command, so the highlight
+  showed but ⌘C copied nothing. (Your own messages and the tool chips are drawn on their
+  own, so ⌘A does not take them in; a click on your message still copies it.)
+- **On a Mac whose policy sandboxes Claude Code's commands, Claude can open folders and
+  drive the app you have open again, without a click per command.** Where
+  `managed-settings.json` turns the Bash sandbox on, `open` and `osascript` fail inside
+  it, so "show me that folder" and every slide, sheet or mail edit ended in "blocked by
+  the sandbox". Claude now asks to run those two outside the sandbox straight away. Where
+  the policy turns `bypassPermissions` off, full access is now **auto mode** instead of
+  a request for bypass the CLI was going to refuse: Claude Code's own safety model
+  reviews each request and the command runs when it approves, instead of every request
+  landing on a card for you to click. Measured on such a Mac: an `osascript` call asking
+  to leave the sandbox ran with no card, both at launch and after switching Read-only
+  off. Where the policy turns auto mode off too, full access is `default` and those
+  requests come to you as cards (below); if auto mode isn't available to your account,
+  the CLI falls back to `default` on its own and the chat says so once. A mode you set
+  yourself in `config.json` (`default`, `acceptEdits`) is kept.
+
+### Changed
+- **A command that asks to leave the sandbox is no longer approved for you.** The overlay
+  answers the CLI's permission prompts itself, because it has no terminal to show them
+  in — and that included a command asking to run outside the sandbox, so the sandbox held
+  only until Claude chose to step out of it. When that request reaches the overlay (auto
+  mode isn't running), it now waits for your answer on a card (there is no "allow for
+  this session": each command is shown and answered on its own), declines itself if the
+  card is left unanswered, and is refused outright while **Read-only** is on (which stays
+  plain plan mode after auto mode: Claude Code's safety model doesn't answer for you
+  there). The same goes for a PowerShell command asking to leave the sandbox. A card
+  says how much of a long command it doesn't show, and the debug log records only a
+  preview of it. Machines running in `bypassPermissions` have no sandbox prompt and see
+  no change.
+
+## [1.29.1] - 2026-11-30
+
+Updating no longer stalls on a question in the update console.
+
+### Fixed
+- **An update could stop at "Should I try again? (y/n)".** After pulling, git tidies the
+  clone on its own, and on a PC where the install sits in OneDrive that tidy-up could fail
+  to delete a folder OneDrive had made read-only. Git for Windows then asked
+  "Deletion of directory … failed. Should I try again? (y/n)" in the update console, and
+  answering y only repeated the question, so the automatic update looked frozen. The update
+  now skips git's housekeeping (git does it on your next own git command), and git no longer
+  waits on a question there: if a file it has to replace is held open — OneDrive syncing,
+  antivirus, an editor — the update says so and tells you to wait a minute and run
+  `update.cmd` again.
+
 ## [1.29.0] - 2026-11-19
 
 Claude Overlay runs on macOS.

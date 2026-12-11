@@ -228,6 +228,12 @@ def test_setup_proves_the_app_loads_with_the_interpreter_it_installed_into():
             f"setup.cmd verifies the app with something other than %PY%: {line}")
 
 
+def _pull_line_index(lines):
+    """The line of update.cmd that runs the pull: `git [-c k=v ...] pull ...`, not a rem."""
+    return next(i for i, l in enumerate(lines)
+                if re.match(r"\s*git(\s+-c\s+\S+)*\s+pull\b", l, re.I))
+
+
 def test_update_does_not_run_git_pull_from_the_file_git_is_replacing():
     """`git pull` overwrites update.cmd while it is running, and cmd.exe reads the script
     it is executing from disk by byte offset -- so afterwards it resumes at that offset
@@ -238,8 +244,7 @@ def test_update_does_not_run_git_pull_from_the_file_git_is_replacing():
     lines = text.splitlines()
     guard = next((i for i, l in enumerate(lines) if '"%~1"=="--from-temp"' in l), None)
     assert guard is not None, "update.cmd no longer re-execs itself from outside the repo"
-    pull = next(i for i, l in enumerate(lines)
-                if l.strip().startswith("git pull") and not l.lstrip().startswith("rem "))
+    pull = _pull_line_index(lines)
     assert guard < pull, (
         f"update.cmd:{pull + 1} runs `git pull` before handing off to the copy in %TEMP% "
         f"(guard at line {guard + 1}), so git can rewrite the script mid-run again")
@@ -1013,3 +1018,50 @@ def test_update_never_makes_a_merge_commit_on_its_own(tmp_path):
         f"update.cmd rewrote the history of a clone it could not fast-forward\n{out}")
     assert not (app / "finished.txt").exists(), f"carried on past the refusal\n{out}"
     assert rc != 0, "reported success without updating anything"
+
+
+# ---------------------------------------------------------------------------------
+# The pull must never stop to ask a question.
+#
+# v1.28.0 -> v1.29.0 stalled on this developer's PC with
+#   Deletion of directory '.git/worktrees/pr10/logs' failed. Should I try again? (y/n)
+# repeated in the update console. After fetching, and again after merging, git runs its
+# automatic maintenance, and (in git 2.54) that prunes stale .git\worktrees records. Under
+# OneDrive those folders can be read-only, so the delete fails -- and Git for Windows then
+# asks, and every "y" retries the same failure. Nothing about it is specific to worktrees:
+# the same question comes up whenever a file the pull must replace is held open.
+# ---------------------------------------------------------------------------------
+
+def test_update_pulls_without_housekeeping_and_without_a_console_to_ask_on():
+    """Git for Windows asks its "Should I try again? (y/n)" only when stdin is a console, so
+    no subprocess test can make it ask; this pins the two things that keep it from asking.
+    gc.auto=0 / maintenance.auto=false: an update needs the new commits, not git's
+    housekeeping (the behavioural test below shows it no longer runs). `<nul`: with stdin
+    from NUL git answers "no" on its own and the pull fails into update.cmd's message,
+    instead of waiting on a question in a console the user may never look at."""
+    lines = read("update.cmd").splitlines()
+    pull = lines[_pull_line_index(lines)]
+    for part in ("gc.auto=0", "maintenance.auto=false", "--ff-only"):
+        assert part in pull, f"update.cmd's pull lost {part}: {pull.strip()}"
+    assert re.search(r"<\s*nul\s*$", pull, re.I), (
+        f"update.cmd's pull reads stdin from the console again: {pull.strip()}")
+
+
+@windows_only
+def test_update_leaves_stale_worktree_records_alone(tmp_path):
+    """A plain `git pull` (git 2.54, where it hung) prunes a stale .git/worktrees record in its
+    automatic maintenance -- the step that hung on read-only OneDrive folders. Run the real
+    update.cmd over a clone carrying one: the release must arrive and the record must still
+    be there, i.e. no housekeeping ran during the update."""
+    driver, app, env = _pull_sandbox(tmp_path, forked=False)
+    stale = app / ".git" / "worktrees" / "gone"
+    (stale / "logs").mkdir(parents=True)
+    old = time.time() - 200 * 86400          # far past any prune-expiry default
+    for p in (stale / "logs", stale):
+        os.utime(str(p), (old, old))
+    rc, out = _run_pull(tmp_path, driver, app, env)
+    assert "2.0.0" in _installed(app), f"the release did not arrive\n--- output ---\n{out}"
+    assert rc == 0, f"exited {rc} after a clean update\n--- output ---\n{out}"
+    assert stale.is_dir(), (
+        "update.cmd let git's automatic maintenance run during the pull (it pruned the stale "
+        f"worktree record) -- the step that hung on read-only OneDrive folders\n{out}")
