@@ -21,6 +21,7 @@ def auto(overlay, monkeypatch):
     monkeypatch.setattr(overlay, "busy", False)
     monkeypatch.setattr(overlay, "_idle_since", 1000.0)
     monkeypatch.setattr(overlay.root, "withdraw", lambda: calls.append("hide"))
+    monkeypatch.setattr(overlay.root, "state", lambda *a: "normal")   # the suite's root is withdrawn
     return overlay, calls
 
 
@@ -76,6 +77,37 @@ def test_never_hides_while_claude_is_replying(auto, monkeypatch):
     assert calls == []
 
 
+@pytest.mark.parametrize("away", ["withdrawn", "mac_capture"])
+def test_never_hides_while_something_else_has_it_out_of_the_way(auto, monkeypatch, away):
+    # A screenshot (or, on Windows, the startup taskbar nudge) takes the window away and puts
+    # it back itself; hiding in between would leave it on screen with visible False.
+    ov, calls = auto
+    if away == "withdrawn":
+        monkeypatch.setattr(ov.root, "state", lambda *a: "withdrawn")
+    else:
+        monkeypatch.setattr(ov, "_capturing", True, raising=False)
+    monkeypatch.setattr(ov.root, "winfo_containing", lambda *a: None)
+    monkeypatch.setattr(co._user32, "GetForegroundWindow", lambda: 0)
+    ov._auto_hide_check(now=5000.0)
+    assert calls == [] and ov.visible is True
+
+
+def test_a_screenshot_leaves_a_hidden_overlay_hidden(overlay, monkeypatch):
+    # An armed retry can take a shot while the overlay is hidden; taking it away for the shot
+    # and mapping it back after would put it on screen with visible False.
+    calls = []
+    monkeypatch.setattr(overlay, "visible", False)
+    monkeypatch.setattr(overlay, "_capture_excluded", False)
+    monkeypatch.setattr(overlay, "_grab_shots_scoped",
+                        lambda mons: ([{"path": "x.png", "primary": True, "index": 1}], None))
+    for name in ("withdraw", "deiconify"):
+        monkeypatch.setattr(overlay.root, name, lambda n=name: calls.append(n))
+    monkeypatch.setattr(overlay, "_mac_hide_for_capture", lambda: calls.append("mac_hide"),
+                        raising=False)
+    overlay._capture(announce=False, hide=True, quiet=True)
+    assert calls == []
+
+
 def test_pointer_or_keyboard_in_the_overlay_counts_as_in_use(auto, monkeypatch):
     ov, _ = auto
     monkeypatch.setattr(ov, "_hwnd", lambda: 111)
@@ -115,6 +147,7 @@ def test_start_hidden_is_off_by_default():
 def test_hidden_start_skips_the_startup_taskbar_nudge(overlay, monkeypatch):
     # The nudge is a withdraw -> deiconify; on a hidden start it would put the window up.
     calls = []
+    monkeypatch.setattr(co, "IS_MAC", False)   # the nudge is Windows-only; a Mac's Dock tile needs none
     monkeypatch.setattr(co, "TASKBAR_BUTTON", True)
     monkeypatch.setattr(overlay, "visible", False)
     monkeypatch.setattr(overlay, "_taskbar_nudge_pending", False)

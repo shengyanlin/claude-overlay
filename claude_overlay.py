@@ -6811,6 +6811,8 @@ class Overlay:
         time.sleep(0.15)
 
         def remap():
+            if not self.visible:   # the hotkey hid it meanwhile: leave it hidden
+                return
             self.root.deiconify()
             self.root.overrideredirect(True)
             self.root.geometry(geo)
@@ -6861,7 +6863,9 @@ class Overlay:
         # If the OS is excluding us from capture, the overlay is already invisible to
         # ImageGrab — no need to withdraw (which both flickers and freezes the UI for
         # the 0.15s settle). Only fall back to hiding if exclusion isn't active.
-        do_hide = hide and not self._capture_excluded
+        # Hidden already (hotkey, auto-hide): nothing to take away, and mapping it back after the
+        # shot would put it on screen with self.visible False.
+        do_hide = hide and self.visible and not self._capture_excluded
         mac_unhide = None
         if do_hide and IS_MAC:
             do_hide = False
@@ -6875,7 +6879,7 @@ class Overlay:
         finally:
             if mac_unhide:
                 mac_unhide()
-            if do_hide:
+            if do_hide and self.visible:   # not if the hotkey hid it meanwhile
                 self.root.deiconify()
                 self.root.overrideredirect(True)
                 self.root.geometry(geo)
@@ -7252,6 +7256,11 @@ class Overlay:
         dialog). The title-bar pin holds it the same way. Anything that can't be checked counts
         as in use: hiding while someone reads is worse than hiding late."""
         if self.pinned or self.busy or getattr(self, "_compacting", False):
+            return True
+        # Withdrawn while still counted visible = a screenshot or the startup taskbar nudge has
+        # it out of the way and will map it back; hiding now would leave it up with visible False.
+        # (A Mac screenshot hides it without withdrawing, hence _capturing too.)
+        if getattr(self, "_capturing", False) or self.root.state() == "withdrawn":
             return True
         try:
             if self.root.winfo_containing(*self.root.winfo_pointerxy()) is not None:
