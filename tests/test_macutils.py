@@ -29,6 +29,8 @@ def test_constants_match_win32utils():
 def test_identity_calls_never_raise_before_any_window():
     macutils.set_dpi_awareness()
     macutils.set_app_user_model_id()
+    # TASKBAR_BUTTON is on by default, and on a Mac that means a Dock tile.
+    assert macutils._nsapp().activationPolicy() == AppKit.NSApplicationActivationPolicyRegular
     assert macutils.set_window_icon(0) is False
     assert macutils.ensure_taskbar_shortcut(__file__) == "skipped"
 

@@ -46,6 +46,17 @@ copy of the app on your Desktop.
   (fix a slide, fill a cell). macOS asks once per app the first time; say yes there, or
   later in **Privacy & Security › Automation**.
 
+**On a managed Mac** (one whose `managed-settings.json` turns on Claude Code's sandbox),
+Claude's commands run inside that sandbox, and two of them cannot work there: `open`
+(show a folder, open a file) and `osascript` (change something in the app you have open).
+Claude asks to run those outside the sandbox. When the policy also turns
+`bypassPermissions` off, the overlay runs in **auto mode**: Claude Code's safety model
+reviews each such request and the command runs when it approves, with nothing for you to
+click. Where auto mode isn't available (or you chose `default` in
+`config.json`), the request comes to you as a card in the chat with the exact command —
+**Allow** runs it, **Deny** doesn't. Claude is told to keep everything else in the
+sandbox, where it asks nothing.
+
 macOS remembers these for the exact `Claude Overlay.app` it granted them to. Updates leave
 that launcher untouched unless it has to change (it only points at this folder; the app's
 code is not inside it), so the permissions carry over. Moving the folder, or deleting and
@@ -56,8 +67,8 @@ rebuilding the launcher, makes it a new app to macOS, and it asks once more.
 | | Windows | macOS |
 |---|---|---|
 | Show / hide hotkey (`HOTKEY`) | `Ctrl+Alt+Space` | `⌥⇧Space` — macOS keeps `⌃⌥Space` for switching input sources |
-| Bring it back when it's behind | the taskbar button | the Clawd icon in the **menu bar** (`TASKBAR_BUTTON` turns it off) |
-| Dock / taskbar | a taskbar button | no Dock icon: it runs as a menu-bar app, which is what lets it float over **full-screen** apps and follow you across Spaces |
+| Bring it back when it's behind | the taskbar button | the Clawd icon in the **Dock** (`TASKBAR_BUTTON` turns it off) |
+| Dock / taskbar | a taskbar button | a Dock icon; the window follows you across Spaces and floats over **full-screen** apps on a second display (not yet on the main display) |
 | Zoom, paste, copy | `Ctrl` `+`/`−`/`0`, `Ctrl+V`, `Ctrl+C` | `⌘` `+`/`−`/`0`, `⌘V`, `⌘C` (the `Ctrl` ones work too) |
 | Quit | **✕** | **✕** or `⌘Q` |
 | Scroll | mouse wheel | mouse wheel or two fingers on the trackpad |

@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-__version__ = "1.29.0"
+__version__ = "1.30.2"
 
 IS_MAC = sys.platform == "darwin"
 
@@ -443,6 +443,10 @@ MAX_INLINE_DOC_TOTAL_CHARS = 400_000   # ... and an aggregate, because the per-f
                             # extracted text as a rounding error while the model sees a flood.
 TOOL_IDLE_TIMEOUT = 1800    # once a tool call is in flight, allow a much longer silent gap
                             # (a long build/test can legitimately stream nothing for minutes)
+APPROVAL_TIMEOUT = TOOL_IDLE_TIMEOUT - 120   # how long an approval card waits for an answer.
+                            # Shorter than TOOL_IDLE_TIMEOUT on purpose: nothing streams while
+                            # a card is up, so a card left unanswered must decline itself
+                            # before the idle budget mistakes the wait for a dead transport.
 COMPACT_IDLE_TIMEOUT = 600  # /compact is one big summarization round-trip that streams nothing
                             # for a while (≈30s even on a small context); bound it generously
 MAX_PASTE_SOURCES = 8       # cap how many files one paste fans out into
@@ -648,6 +652,28 @@ CODEX_EFFORT_LEVELS = [("Low", "low"), ("Medium", "medium"), ("High", "high"),
 CODEX_SYSTEM_APPEND = SYSTEM_APPEND.replace(
     "never use a structured multiple-choice question tool",
     "never use a structured question or user-input tool")
+if IS_MAC:
+    # Claude only, so it is added AFTER the Codex brief is derived above (Codex has its own
+    # sandbox and its own approvals). On a Mac whose policy sandboxes Claude Code's commands
+    # (managed-settings.json: sandbox.enabled), `open` and `osascript` fail inside the
+    # sandbox — which is every "show me that folder" and all of the app automation the
+    # brief above describes. The CLI lets a single command ask to run outside it, and its
+    # permission step decides: Claude Code's safety model in auto mode (full_access_mode
+    # below, on such a Mac), or a card for the user otherwise (worker._ask_unsandboxed).
+    # This tells the model to ask straight away instead of failing once and then telling the
+    # user to open a terminal.
+    SYSTEM_APPEND += (
+        " Some Macs are managed so that your Bash tool runs inside a sandbox. `open` and "
+        "`osascript` cannot work in it (it has no Launch Services and no Apple Events), so "
+        "when Bash is sandboxed, run those two with dangerouslyDisableSandbox set to true "
+        "on the first try rather than failing once inside the sandbox; everything else "
+        "stays in the sandbox as usual. Claude Code's permission step then decides whether "
+        "the command runs (its safety reviewer in auto mode, otherwise a card the overlay "
+        "shows the user), so don't ask in prose first and don't tell the user to run the "
+        "command themselves. Work that needs neither command (reading files, "
+        "python-pptx/openpyxl on a file that isn't open) stays in the sandbox. If such a "
+        "command is refused, don't retry it or reach the same effect another way."
+    )
 
 # The Codex palettes. Live switching recolours every widget already on screen by mapping
 # each Claude palette value to the Codex value of the SAME role (and back), so the two
@@ -854,6 +880,88 @@ _ENV_BEATS_JSON = {
 }
 
 
+# Claude Code's machine-wide policy, read only to choose the full-access mode below. It
+# changes only what the overlay ASKS the CLI for; the CLI enforces the policy either way.
+# Windows is left out on purpose: this has been verified only on a Mac, and a Windows
+# install keeps its old behaviour (the CLI runs a refused bypass as "default").
+if IS_MAC:
+    _MANAGED_SETTINGS_DIR = "/Library/Application Support/ClaudeCode"
+elif sys.platform.startswith("linux"):
+    _MANAGED_SETTINGS_DIR = "/etc/claude-code"
+else:
+    _MANAGED_SETTINGS_DIR = None
+
+
+def _managed_settings(base=None):
+    """managed-settings.json, then managed-settings.d/*.json in name order, merged one
+    level deep (a later file's key wins, and a later file's nested keys win inside a
+    section both set). Never raises: an unreadable policy file means we don't know, and
+    the overlay keeps its committed default. CLAUDE_OVERLAY_MANAGED_SETTINGS_DIR points
+    it elsewhere (the test suite uses that to stand in for an unmanaged machine)."""
+    if base is None:
+        base = os.environ.get("CLAUDE_OVERLAY_MANAGED_SETTINGS_DIR") or _MANAGED_SETTINGS_DIR
+    merged = {}
+    if not base:
+        return merged
+    files = [Path(base) / "managed-settings.json"]
+    try:
+        files += sorted(f for f in (Path(base) / "managed-settings.d").glob("*.json")
+                        if not f.name.startswith(".") and f.is_file())
+    except OSError:
+        pass
+    for f in files:
+        try:
+            if not f.is_file():          # a FIFO named *.json would block read_text
+                continue
+            data = json.loads(f.read_text("utf-8-sig"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        for key, val in data.items():
+            if isinstance(val, dict) and isinstance(merged.get(key), dict):
+                merged[key] = {**merged[key], **val}
+            else:
+                merged[key] = val
+    return merged
+
+
+def _policy_forbids(policy):
+    """(bypass forbidden, auto forbidden) under this policy."""
+    perms = policy.get("permissions")
+    perms = perms if isinstance(perms, dict) else {}
+    bypass = perms.get("disableBypassPermissionsMode") == "disable"
+    auto = (perms.get("disableAutoMode") == "disable"
+            or policy.get("disableAutoMode") == "disable")
+    return bypass, auto
+
+
+POLICY_FORBIDS_BYPASS, POLICY_FORBIDS_AUTO = _policy_forbids(_managed_settings())
+
+
+def full_access_mode(permission_mode, forbids_bypass, forbids_auto):
+    """What "full access" means: the mode a first launch starts in and Read-only OFF
+    returns to. The configured mode, with plan read as bypassPermissions (read-only isn't
+    full access) — unless the policy forbids that mode:
+      - bypassPermissions forbidden → auto mode. Asking for bypass there launched the CLI
+        in "default" instead, where every command that asks to leave a policy-enforced
+        sandbox (`open`, `osascript` on a managed Mac) came back to the overlay as a card
+        for the user. In auto mode Claude Code's own safety model answers those prompts,
+        so a command runs without a card when it approves (verified on such a Mac,
+        2026-12-04, at launch and after unlocking Read-only).
+      - auto forbidden too (or auto chosen but forbidden) → "default": the CLI asks, and
+        the overlay answers (worker._allow_tool) — a command that wants out of the
+        sandbox on a card.
+    An explicitly chosen acceptEdits/default stays. If the CLI turns auto down anyway (an
+    account without it), it falls back to "default" on its own and worker._note_mode says
+    so. Takes the policy as arguments so the UI passes its own copies (what tests patch)."""
+    mode = "bypassPermissions" if permission_mode == "plan" else permission_mode
+    if mode == "bypassPermissions" and forbids_bypass:
+        mode = "auto"
+    if mode == "auto" and forbids_auto:
+        mode = "default"
+    return mode
+
 def _perm_note(key):
     """When a skipped key is PERMISSION_MODE, spell out the mode still in force — the
     committed default is bypassPermissions (full access), so a typo'd read-only intent
@@ -861,6 +969,8 @@ def _perm_note(key):
     if key != "PERMISSION_MODE":
         return ""
     mode = globals().get("PERMISSION_MODE")
+    if mode != "plan":   # what a launch really asks for once the machine's policy is applied
+        mode = full_access_mode(mode, POLICY_FORBIDS_BYPASS, POLICY_FORBIDS_AUTO)
     return f" — running in {mode!r}{', full access' if mode == 'bypassPermissions' else ''}"
 
 
@@ -919,6 +1029,7 @@ def _apply_user_config():
 
 
 _apply_user_config()
+
 
 # A COPY, not the THEMES entry itself: the Claude ⇄ Codex switch rewrites T in place (every
 # module that did `from config import *` holds this same dict), and the source palettes
