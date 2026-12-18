@@ -5,7 +5,10 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.32.0] - 2026-12-18
+
 On Windows and macOS the overlay gains a third agent: Google's AGY, on your own `agy` sign-in.
+(#22, #23)
 
 ### Added
 - **AGY mode.** The title bar's switch now reads **Claude | Codex | AGY**. AGY drives the
