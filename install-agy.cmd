@@ -1,5 +1,5 @@
 @echo off
-rem Set up AGY mode (the titlebar's Claude | Codex | AGY switch): install the Antigravity CLI
+rem Set up AGY mode (the titlebar's Claude | Codex | AGY switch): install the AGY CLI
 rem (`agy`, Google's) if it is missing, and sign in to it.
 rem
 rem ONE script, three callers, so the three can't drift apart -- the same callers and modes
@@ -54,15 +54,15 @@ where agy >nul 2>nul
 if not errorlevel 1 goto found
 if /i not "%MODE%"=="--from-update" goto install
 if exist "%DECLINED%" goto skipped
-echo [NOTE] New in this version: AGY mode -- switch the overlay to Google's Antigravity CLI
+echo [NOTE] New in this version: AGY mode -- switch the overlay to Google's AGY CLI
 echo        (agy) from its titlebar, on your own Google sign-in. It needs the agy CLI, which
 echo        isn't on this PC yet. Claude mode works the same either way.
 set "ANS=Y"
-set /p ANS="Install the Antigravity CLI now (Google's installer, no admin needed)? [Y/n] "
+set /p ANS="Install the AGY CLI now (Google's installer, no admin needed)? [Y/n] "
 if /i "%ANS:~0,1%"=="n" goto decline
 
 :install
-echo [!] 'agy' CLI not found -- installing it for AGY mode (the Antigravity CLI, Google's
+echo [!] 'agy' CLI not found -- installing it for AGY mode (the AGY CLI, Google's
 echo     official installer).
 set "WHY=install-failed"
 rem Bare `powershell`, not a full path: it is on every Windows PATH, and the test suite
@@ -141,7 +141,7 @@ goto notsigned
 set "WHY="
 if /i "%MODE%"=="--from-update" call :remember
 :manual
-echo [NOTE] Antigravity CLI not installed. Claude mode works without it. For AGY mode later,
+echo [NOTE] AGY CLI not installed. Claude mode works without it. For AGY mode later,
 echo        click AGY in the overlay's titlebar ^(it offers to set it up^), or double-click
 echo        install-agy.cmd in the app folder, or in PowerShell run:
 echo          irm https://antigravity.google/cli/install.ps1 ^| iex

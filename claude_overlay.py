@@ -127,7 +127,7 @@ ClaudeWorker = None
 # module is stdlib-only (no SDK chain to hide), so it is imported with the UI below and only
 # looked up here when the switch, or a remembered "codex", asks for it.
 CodexWorker = None
-# The AGY agent (the Antigravity CLI over ACP) — the same kind of patch point, stdlib-only too.
+# The AGY agent (the AGY CLI over ACP) — the same kind of patch point, stdlib-only too.
 AgyWorker = None
 _worker_import = {}                # "cls" on success, "err" on failure — set exactly once
 _worker_ready = threading.Event()
@@ -611,7 +611,7 @@ def _startup_provider():
 
 
 _CLI_NAMES = {"claude": "Claude Code CLI (`claude`)", "codex": "Codex CLI (`codex`)",
-              "agy": "Antigravity CLI (`agy`)"}
+              "agy": "AGY CLI (`agy`)"}
 
 
 def _resolve_startup_provider(wanted, cli_ok):
@@ -1404,7 +1404,7 @@ class Overlay:
             return
         if target == "agy" and self._can_setup_agy():
             self._offer_agy_setup(
-                "⇄ Can't switch to AGY yet: the Antigravity CLI (`agy`) isn't installed on this "
+                "⇄ Can't switch to AGY yet: the AGY CLI (`agy`) isn't installed on this "
                 "PC. One click installs it and signs you in with your Google account — a "
                 "console window shows the progress, and AGY is clickable as soon as it's done. "
                 "(By hand, it's  irm https://antigravity.google/cli/install.ps1 | iex  in "
@@ -1599,8 +1599,8 @@ class Overlay:
     _AGY_HOW = ("irm https://antigravity.google/cli/install.ps1 | iex  in PowerShell, then  "
                 "agy login")
     _AGY_SETUP_FAILED = {
-        "install-failed": "the Antigravity CLI couldn't be installed",
-        "login-failed": "the Antigravity CLI installed, but the sign-in didn't finish",
+        "install-failed": "the AGY CLI couldn't be installed",
+        "login-failed": "the AGY CLI installed, but the sign-in didn't finish",
     }
 
     def _maybe_announce_agy(self):
@@ -1614,29 +1614,29 @@ class Overlay:
         if self.provider == "agy":
             return
         if not self._cli_ok.get("agy") and self._can_setup_agy():
-            self._offer_agy_setup("✨ New: AGY mode — use Google's Antigravity agent in this "
+            self._offer_agy_setup("✨ New: AGY mode — use Google's AGY agent in this "
                                   "same window from the AGY side of the titlebar switch, on "
-                                  "your own Google sign-in. It needs the Antigravity CLI, "
+                                  "your own Google sign-in. It needs the AGY CLI, "
                                   "which isn't on this PC yet — one click installs it and "
                                   "signs you in:")
             return
         if not self._cli_ok.get("agy"):
             self.add_sys("✨ New: AGY mode — click AGY in the titlebar to use Google's "
-                         "Antigravity agent in this same window. It needs the Antigravity "
+                         "AGY agent in this same window. It needs the AGY "
                          f"CLI: {self._AGY_HOW} (or re-run setup.cmd, which does both).")
             return
         creds = os.path.join(os.path.expanduser("~"), ".gemini", "oauth_creds.json")
         if os.path.isfile(creds):
             self.add_sys("✨ New: AGY mode — click AGY in the titlebar to use Google's "
-                         "Antigravity agent in this same window. It uses the agy sign-in you "
+                         "AGY agent in this same window. It uses the agy sign-in you "
                          "already have, so there's nothing to set up.")
         elif self._can_setup_agy():
             self._offer_agy_setup("✨ New: AGY mode — click AGY in the titlebar to use Google's "
-                                  "Antigravity agent in this same window. Sign in to agy once "
+                                  "AGY agent in this same window. Sign in to agy once "
                                   "first:", signin=True)
         else:
             self.add_sys("✨ New: AGY mode — click AGY in the titlebar to use Google's "
-                         "Antigravity agent in this same window. Sign in once first with  "
+                         "AGY agent in this same window. Sign in once first with  "
                          "agy login  in a terminal.")
 
     def _maybe_report_agy_setup(self):
@@ -1678,7 +1678,7 @@ class Overlay:
 
     def _offer_agy_setup(self, text, signin=False):
         """A note plus the one-click "Set up AGY" button: install-agy.cmd in its own console
-        installs the Antigravity CLI (Google's official installer) and runs `agy login` —
+        installs the AGY CLI (Google's official installer) and runs `agy login` —
         the same script setup.cmd and update.cmd run."""
         if self._agy_setup_running():
             return
@@ -1709,7 +1709,7 @@ class Overlay:
                 self.switch_provider("agy")
         here = self.provider == "agy"
         return self._one_click_update_btn(
-            {"idle": "→  Sign in to AGY" if signin else "⬇  Install Antigravity CLI & sign in",
+            {"idle": "→  Sign in to AGY" if signin else "⬇  Install AGY CLI & sign in",
              "working": "Setting up AGY…  (in the console window)",
              "done": "✓  AGY is ready" if here else "✓  AGY is ready — switch to it",
              "error": "⚠  Not finished — click to retry"},
@@ -1739,14 +1739,14 @@ class Overlay:
                 self.add_sys("✅ AGY is set up. Click AGY in the titlebar (or the button "
                              "above) to switch to it.")
         elif msg == "2":
-            self.add_err("The Antigravity CLI is installed, but not signed in yet. Click the "
+            self.add_err("The AGY CLI is installed, but not signed in yet. Click the "
                          "button to sign in, or run  agy login  in a terminal.")
         elif msg == "3":
-            self.add_err("The Antigravity CLI didn't install — its console window said why. "
+            self.add_err("The AGY CLI didn't install — its console window said why. "
                          f"Click the button to try again, or install it by hand:  {self._AGY_HOW}.")
         else:
             self.add_err(f"Couldn't start {AGY_SETUP_SCRIPT} from the app folder. Install "
-                         f"the Antigravity CLI by hand:  {self._AGY_HOW}  — or re-run "
+                         f"the AGY CLI by hand:  {self._AGY_HOW}  — or re-run "
                          "setup.cmd, which does both.")
 
     def _switch_locked(self):
@@ -5912,11 +5912,11 @@ class Overlay:
                              "Codex app first if it's open).")
         elif cli == "agy":
             if ok:
-                self.add_sys(f"✅ Antigravity CLI updated to v{msg}"
+                self.add_sys(f"✅ AGY CLI updated to v{msg}"
                              + (" — AGY has restarted on it and kept your conversation."
                                 if resumed else "."))
             else:
-                self.add_err(f"Antigravity CLI update didn't complete — {msg}. You can also "
+                self.add_err(f"AGY CLI update didn't complete — {msg}. You can also "
                              "update from a terminal:  agy update  (close other agy windows "
                              "first).")
         elif ok and resumed:
@@ -6024,8 +6024,8 @@ class Overlay:
         self._discard_pending = False
         self.worker = self._make_worker("plan" if self.read_only else self._full_mode)
         self.worker.start()
-        if self._session_id and not cleared:
-            self.worker.resume(self._session_id)
+        if self._session_id and not cleared and self._has_turns:   # an empty one is the
+            self.worker.resume(self._session_id)                   # same as a fresh one
         if self._chosen_model:
             # A new worker starts on the configured model; the one picked from the menu this
             # session comes back (queued behind the resume, so it applies to that session).
@@ -7927,7 +7927,7 @@ class Overlay:
                          "Hover the mark for the numbers.")
             return
         if self.provider == "agy":
-            self.add_sys("◔ The ring on the AGY mark is your Antigravity allowance — the outer "
+            self.add_sys("◔ The ring on the AGY mark is your AGY allowance — the outer "
                          "arc is the weekly limit agy reports. Hover the mark "
                          "for the numbers.")
             return
@@ -9165,7 +9165,7 @@ class Overlay:
         self._ins(self._header_text(), "ah")
         hello = ("Codex here — floating on top of everything. Ask me anything and I'll look "
                  "at your screen to help.\n" if self.provider == "codex" else
-                 "AGY here (Google's Antigravity agent) — floating on top of everything. Ask "
+                 "AGY here (Google's agent) — floating on top of everything. Ask "
                  "me anything and I'll look at your screen to help.\n"
                  if self.provider == "agy" else
                  "Hi — I float on top of everything. Ask me anything and I'll look at "

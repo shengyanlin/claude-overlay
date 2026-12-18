@@ -234,6 +234,8 @@ def handle(msg):
             return
         update(sid, sessionUpdate="session_info_update", title="Resumed")
         send({"id": rid, "result": session_result(sid)})
+    elif method == "session/close":
+        send({"id": rid, "result": {}})
     elif method == "session/list":
         send({"id": rid, "result": {"sessions": [
             {"sessionId": "old-1", "cwd": params.get("cwd"), "title": "Summarise the deck",
@@ -281,9 +283,16 @@ def cli(args):
         return 0
     if args[:1] == ["login"]:
         f = os.environ.get("FAKE_AGY_AUTH_FILE")
-        out = bool(f) and os.path.exists(f) and open(f).read().strip() == "out"
+        state = open(f).read().strip() if f and os.path.exists(f) else ""
+        if state == "offline":                     # measured: exit 1, on stderr
+            print("Error: could not verify saved credentials: Post …: dial tcp", file=sys.stderr)
+            return 1
+        out = state == "out"
         print("Not signed in." if out else "Signed in as someone@example.com (Google OAuth).")
         return 1 if out else 0
+    if args[:3] == ["conversations", "clean", "--yes"]:
+        print("Deleted 1 conversation(s)")
+        return 0
     print("unknown")
     return 2
 

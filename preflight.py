@@ -210,7 +210,7 @@ def _codex_cli_path():
 
 
 def _agy_cli_path():
-    """Where the `agy` CLI (AGY mode's Antigravity CLI) is: PATH, plus the folder Google's
+    """Where the `agy` CLI (AGY mode's AGY CLI) is: PATH, plus the folder Google's
     installer puts it in (%LOCALAPPDATA%\\agy\\bin; ~/.local/bin elsewhere), which a session
     started before the install doesn't have on PATH yet."""
     import shutil
@@ -231,6 +231,9 @@ def _agy_signed_in(exe):
                            creationflags=0x08000000 if sys.platform == "win32" else 0)
     except Exception:
         return None
+    out = (r.stdout or b"") + (r.stderr or b"")
+    if r.returncode != 0 and b"could not verify" in out.lower():
+        return None                      # offline: agy couldn't reach Google to check
     return r.returncode == 0
 
 
@@ -398,20 +401,26 @@ def check():
     # Same for AGY, the third agent: WARN, never FAIL. Installed but signed out is worth a
     # line too -- every AGY message would fail, and the fix is one command.
     agy = _agy_cli_path()
+    mac = sys.platform == "darwin"
+    agy_script = "install-agy.sh" if mac else "install-agy.cmd"
     if not agy:
         problems.append(Problem(
             WARN, "agy-cli",
-            "the `agy` CLI (the Antigravity CLI) isn't installed - Claude mode works, but "
+            "the `agy` CLI (AGY) isn't installed - Claude mode works, but "
             "the titlebar's AGY switch has nothing to drive",
-            "Double-click install-agy.cmd in the app folder (it installs agy with Google's "
-            "installer and signs you in) - or in PowerShell run "
-            "`irm https://antigravity.google/cli/install.ps1 | iex`, then `agy login`."))
+            (f"In Terminal, run `/bin/bash {agy_script}` in the app folder" if mac else
+             f"Double-click {agy_script} in the app folder")
+            + " (it installs agy and signs you in) - or " + ("in Terminal run `curl -fsSL https://antigravity.google/cli/install.sh "
+                       "| bash`" if mac else "in PowerShell run "
+                       "`irm https://antigravity.google/cli/install.ps1 | iex`")
+            + ", then `agy login`."))
     elif _agy_signed_in(agy) is False:
         problems.append(Problem(
             WARN, "agy-login",
             "the `agy` CLI is installed but not signed in - AGY mode's messages would fail",
-            "Run `agy login` once in a terminal (a browser opens) - or double-click "
-            "install-agy.cmd in the app folder."))
+            "Run `agy login` once in a terminal (a browser opens) - or "
+            + (f"run `/bin/bash {agy_script}`" if mac else f"double-click {agy_script}")
+            + " in the app folder."))
 
     problems.sort(key=lambda p: 0 if p.level == FAIL else 1)
     return problems

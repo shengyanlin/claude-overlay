@@ -2,9 +2,10 @@
 # Claude Overlay - setup (macOS). Double-click it in Finder.
 #
 # The macOS counterpart of setup.cmd, step for step: find (or install) a Python that can
-# run the app, make sure the `claude` CLI is there and signed in, offer Codex mode,
-# install the Python packages, and build the launcher - so a fresh Mac is one
-# double-click from ready. Safe to run again at any time; every step checks before it acts.
+# run the app, make sure the `claude` CLI is there and signed in, offer Codex and
+# AGY modes, install the Python packages, and build the launcher - so a fresh Mac
+# is one double-click from ready. Safe to run again at any time; every step checks before
+# it acts.
 
 OV_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$OV_REPO/mac-common.sh"
@@ -72,8 +73,9 @@ if ov_ask "Log in now with 'claude auth login'?" 1; then
   claude auth login
 fi
 
-# ── 3. Codex mode (optional) ──
+# ── 3. Codex and AGY modes (optional) ──
 /bin/bash "$OV_REPO/install-codex.sh" --from-setup
+/bin/bash "$OV_REPO/install-agy.sh" --from-setup
 echo
 
 # ── 4. the Python packages ──

@@ -19,8 +19,12 @@ def test_no_agy_is_a_warning_that_says_how_to_install(monkeypatch):
     p = _keys(preflight.check())["agy-cli"]
     assert p.level == preflight.WARN
     assert "Claude mode works" in p.what
-    assert "install-agy.cmd" in p.fix
-    assert "irm https://antigravity.google/cli/install.ps1 | iex" in p.fix
+    if sys.platform == "darwin":                  # each system's own installer and line
+        assert "install-agy.sh" in p.fix
+        assert "curl -fsSL https://antigravity.google/cli/install.sh | bash" in p.fix
+    else:
+        assert "install-agy.cmd" in p.fix
+        assert "irm https://antigravity.google/cli/install.ps1 | iex" in p.fix
     assert "agy login" in p.fix
 
 
@@ -69,8 +73,8 @@ def test_signed_in_reads_agys_exit_code(monkeypatch):
     seen = {}
 
     class R:
-        def __init__(self, rc):
-            self.returncode = rc
+        def __init__(self, rc, out=b""):
+            self.returncode, self.stdout, self.stderr = rc, out, b""
 
     def fake_run(argv, **kw):
         seen.update(kw, argv=argv)
@@ -88,3 +92,13 @@ def test_signed_in_reads_agys_exit_code(monkeypatch):
         raise OSError("gone")
     monkeypatch.setattr(preflight.subprocess, "run", boom)
     assert preflight._agy_signed_in("agy.exe") is None
+
+
+def test_offline_is_not_reported_as_signed_out(monkeypatch):
+    """Offline, `agy login --status` exits 1 too ("could not verify saved credentials"):
+    unknown, not signed out."""
+    class R:
+        returncode, stdout = 1, b""
+        stderr = b"Error: could not verify saved credentials: Post ...: dial tcp"
+    monkeypatch.setattr(preflight.subprocess, "run", lambda argv, **kw: R())
+    assert preflight._agy_signed_in("agy") is None

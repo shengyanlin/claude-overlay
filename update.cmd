@@ -369,7 +369,7 @@ call "%~dp0install-codex.cmd" --from-update
 
 rem --- AGY mode needs the agy CLI ----------------------------------------------
 rem The same reasoning as Codex just above, for the titlebar's third agent: an install
-rem older than AGY mode never got the Antigravity CLI from setup.cmd, so the update sets it
+rem older than AGY mode never got the AGY CLI from setup.cmd, so the update sets it
 rem up -- install-agy.cmd asks first, remembers a "no", runs Google's installer and offers
 rem `agy login`. Never fatal: Claude mode doesn't need it, and its exit code is not checked
 rem here (a failed setup holds this window open itself and leaves a note for the overlay).

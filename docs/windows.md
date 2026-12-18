@@ -98,9 +98,9 @@ codex login
 ```
 **Verify:** `codex --version` and `codex login status`. Claude mode doesn't need it.
 
-### 4. Antigravity CLI — for AGY mode (optional)
-The switch's third side, **AGY**, puts Google's Antigravity agent behind the same window, on
-**your own** `agy` sign-in: your Antigravity plan, no API key. `setup.cmd` installs it with
+### 4. AGY CLI — for AGY mode (optional)
+The switch's third side, **AGY**, puts Google's AGY agent behind the same window, on
+**your own** `agy` sign-in: your AGY plan, no API key. `setup.cmd` installs it with
 Google's own installer (into `%LOCALAPPDATA%\agy\bin`, no admin; the installer checks the
 download against Google's published checksum) and offers `agy login`. By hand, in PowerShell:
 ```

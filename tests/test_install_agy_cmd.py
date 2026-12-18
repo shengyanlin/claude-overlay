@@ -1,4 +1,4 @@
-"""install-agy.cmd -- the one place AGY mode (the Antigravity CLI, `agy`) gets set up:
+"""install-agy.cmd -- the one place AGY mode (the AGY CLI, `agy`) gets set up:
 setup.cmd, update.cmd and the overlay's "Set up AGY" button all call it.
 
 Modeled on test_install_codex_cmd.py: the real script runs under cmd.exe against fake
@@ -221,7 +221,7 @@ def test_setup_installs_without_asking_first(box):
     box.has("powershell")
     rc, out = box.run("--from-setup", answers="\n")
     assert rc == 0, out
-    assert "Install the Antigravity CLI now" not in out
+    assert "Install the AGY CLI now" not in out
     assert "Sign in to AGY now" in out
 
 

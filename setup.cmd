@@ -155,7 +155,7 @@ rem `codex login`.
 call "%~dp0install-codex.cmd" --from-setup
 
 rem --- 2d. agy CLI (the titlebar's AGY switch drives it) --------------------------
-rem AGY mode -- Google's Antigravity CLI, on the user's own Google sign-in -- is the third
+rem AGY mode -- Google's AGY CLI, on the user's own Google sign-in -- is the third
 rem agent, set up the same way and just as optional: nothing in here can stop setup.
 rem install-agy.cmd is shared with update.cmd and the overlay's own "Set up AGY" button;
 rem it runs Google's installer (per-user, no admin) and offers `agy login`.
@@ -233,7 +233,7 @@ echo ============================================================
 echo   Done. Before first launch make sure you have logged in
 echo   with YOUR OWN Claude subscription (claude auth login)
 echo   -- and, for Codex mode, to Codex (codex login);
-echo   for AGY mode, to the Antigravity CLI (agy login).
+echo   for AGY mode, to the AGY CLI (agy login).
 echo   Then double-click:  "Start Claude Overlay.cmd"
 echo.
 echo   If it ever fails to open, double-click:  Diagnose.cmd

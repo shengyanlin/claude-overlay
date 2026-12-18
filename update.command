@@ -13,8 +13,8 @@
 #                   being executed would continue from the wrong byte of a different file.
 #   --from-temp     (the staged copy) the git checks and the pull.
 #   --finish        (the NEW update.command, after the pull) packages, launcher, Codex,
-#                   and the check that the app loads - so a release can change this step
-#                   and have its own version of it run.
+#                   AGY, and the check that the app loads - so a release can
+#                   change this step and have its own version of it run.
 
 pause_exit() { ov_pause; exit "${1:-1}"; }
 
@@ -164,6 +164,8 @@ if [ -d "$HOME/Desktop/Claude Overlay.app" ]; then
 fi
 
 /bin/bash "$OV_REPO/install-codex.sh" --from-update
+# Install-if-missing only: agy updates itself in the background whenever it runs.
+/bin/bash "$OV_REPO/install-agy.sh" --from-update
 
 echo
 echo "Checking that the updated app can load..."

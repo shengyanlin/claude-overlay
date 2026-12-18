@@ -114,6 +114,7 @@ def test_the_live_cli_waits_for_the_reply_then_restarts_on_the_conversation(ov, 
     ran = _patch_update(monkeypatch)
     old = ov.worker
     ov._session_id = "sess-1"
+    ov._has_turns = True                  # a real conversation, not an empty one
     ov.busy = True                                           # a reply is streaming
     ov._handle("cli_auto_update", dict(INFO, cli="claude"))
     assert ran == [] and ("shutdown", ()) not in old.calls   # nothing touched mid-reply
@@ -276,6 +277,7 @@ def test_a_resume_on_its_way_counts_as_busy(ov):
 
 def test_the_restarted_worker_gets_the_model_picked_from_the_menu(ov):
     ov._session_id = "sess-2"
+    ov._has_turns = True                  # a real conversation, not an empty one
     ov._switch_model("sonnet")
     assert ov._begin_cli_update("claude") == "ok"
     ov._end_cli_update()
@@ -291,3 +293,15 @@ def test_the_other_agents_cli_is_claimed_without_touching_the_live_worker(ov):
     assert ov._wait_cli_released() is True
     ov._end_cli_update()
     assert ov.worker is old
+
+
+def test_an_empty_conversation_is_not_resumed_after_the_update(overlay, monkeypatch):
+    """Nothing asked yet: the restarted worker starts fresh — the AGY worker deletes an
+    unused conversation when it stops, so resuming it would only fail."""
+    ov = overlay
+    ov._session_id = "sess-empty"
+    ov._has_turns = False
+    ov._codex_paused = True
+    ov._paused_worker = None
+    ov._resume_live_worker()
+    assert ("resume", ("sess-empty",)) not in ov.worker.calls
