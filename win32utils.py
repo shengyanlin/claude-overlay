@@ -436,6 +436,29 @@ def run_codex_setup(repo=None):
         return None
 
 
+def run_agy_setup(repo=None):
+    """Run install-agy.cmd --from-app IN ITS OWN CONSOLE WINDOW and wait for it -- the
+    overlay's "Set up AGY" button. Returns the script's exit code (0 installed and signed
+    in, 2 installed but not signed in, 3 not installed), or None when it couldn't run at all.
+    Never raises; call it off the UI thread.
+
+    A visible console for the same reasons as run_codex_setup: the installer's output and
+    `agy login`'s browser sign-in are the progress and error UI, and the script pauses only
+    when it has something left to say. No timeout: a sign-in takes as long as it takes.
+    No OV_PYTHON: unlike install-codex.cmd (npm needs Windows' roots handed to Node.js),
+    nothing in install-agy.cmd runs Python -- PowerShell reads the Windows store itself."""
+    repo = repo or _REPO_DIR
+    script = os.path.join(repo, "install-agy.cmd")
+    if not os.path.exists(script):
+        return None
+    try:
+        p = subprocess.Popen(_cmd_c(script, "--from-app"), cwd=repo, env=dict(os.environ),
+                             creationflags=_CREATE_NEW_CONSOLE)
+        return p.wait()
+    except Exception:
+        return None
+
+
 # Win32 region calls — set argtypes so 64-bit handles aren't truncated.
 _gdi32, _user32 = ctypes.windll.gdi32, ctypes.windll.user32
 _gdi32.CreateRoundRectRgn.restype = wt.HRGN

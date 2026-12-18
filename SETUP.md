@@ -48,6 +48,15 @@ else.**
    codex login
    ```
    Verify with `codex --version` and `codex login status`. Claude mode works without it.
+4. **Antigravity CLI** — for the switch's third side, **AGY** (Google's Antigravity agent on
+   your own `agy` sign-in, no API key). `setup.cmd` installs it with Google's own installer
+   (so does `update.cmd` on an install that predates it, and the overlay's **Install
+   Antigravity CLI & sign in** button); by hand, in PowerShell:
+   ```
+   irm https://antigravity.google/cli/install.ps1 | iex
+   agy login
+   ```
+   Verify with `agy --version` and `agy login --status`. Claude mode works without it.
 
 ## Install
 
@@ -55,13 +64,14 @@ else.**
 2. Double-click **`setup.cmd`** — it checks Python + the `claude` CLI (auto-installing the
    CLI if it's missing), then the `codex` CLI (installed with npm; if Node.js is missing too
    it offers to install it into your user folder, no admin needed — winget, which may ask for
-   admin approval, is the fallback; say no and Codex is simply skipped), offers both
-   sign-ins, and installs the Python packages
+   admin approval, is the fallback; say no and Codex is simply skipped), then the `agy` CLI
+   (Google's installer, per-user, no admin), offers the sign-ins, and installs the Python
+   packages
    (`claude-agent-sdk`, `pillow`, `keyboard`, …).
    > pip may print a few `… is installed in … which is not on PATH` warnings here —
    > **they're harmless**; the overlay doesn't use those scripts.
 3. Make sure you've already logged in (`claude auth login`, step 1 above — and
-   `codex login` for Codex mode).
+   `codex login` for Codex mode, `agy login` for AGY mode).
 
 ## Run
 
@@ -90,6 +100,13 @@ in the chat. Whenever Codex wants to step outside that sandbox, Codex's own auto
 weighs the risk and approves or denies it, so you aren't asked; a refusal shows in the chat
 with its reason. `CODEX_APPROVALS_REVIEWER = "user"` shows an **Allow / Deny** card
 instead. Read-only always means Codex's `read-only` sandbox, and there the card always asks you.
+
+**AGY mode** follows the same setting. Full access runs agy in its own `auto` mode and the
+overlay allows whatever agy still asks about, so nothing stops for you. `auto`, `acceptEdits`
+and `default` run agy's matching mode and show an **Allow / Deny** card when agy asks.
+Read-only runs agy's `default` mode and every file change or command waits for your card,
+except what agy allows on its own: writing in your Temp folder, and your agy settings'
+allow rules.
 
 ## Notes / fallbacks
 

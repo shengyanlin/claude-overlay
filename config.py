@@ -113,12 +113,16 @@ if IS_MAC:
 SETUP_SCRIPT = "setup.command" if IS_MAC else "setup.cmd"
 UPDATE_SCRIPT = "update.command" if IS_MAC else "update.cmd"
 CODEX_SETUP_SCRIPT = "install-codex.sh" if IS_MAC else "install-codex.cmd"
+AGY_SETUP_SCRIPT = "install-agy.sh" if IS_MAC else "install-agy.cmd"
 _MAC_TEXT = (
     ("irm https://claude.ai/install.ps1 | iex  in PowerShell",
      "curl -fsSL https://claude.ai/install.sh | bash  in Terminal"),
     ("`irm https://claude.ai/install.ps1 | iex`",
      "`curl -fsSL https://claude.ai/install.sh | bash`"),
     ("install-codex.cmd", "install-codex.sh"),
+    ("install-agy.cmd", "install-agy.sh"),
+    ("irm https://antigravity.google/cli/install.ps1 | iex  in PowerShell",
+     "curl -fsSL https://antigravity.google/cli/install.sh | bash  in Terminal"),
     ("setup.cmd", "setup.command"),
     ("update.cmd", "update.command"),
     ("Diagnose.cmd", "Diagnose.command"),
@@ -486,9 +490,10 @@ CLI_UPDATE_CHECK = _env_bool("CLAUDE_OVERLAY_CLI_UPDATE_CHECK", True)   # on lau
                             # runs an older model. Set CLAUDE_OVERLAY_CLI_UPDATE_CHECK=0 to disable
                             # (e.g. a locked-down box where global npm installs aren't allowed)
 CLI_AUTO_UPDATE = _env_bool("CLAUDE_OVERLAY_CLI_AUTO_UPDATE", True)   # with the check on: at
-                            # every launch, look at BOTH CLIs (Claude's and Codex's) and update one
-                            # that's behind on its own instead of waiting for a click -- when npm
-                            # installed it (a native install updates itself). A live conversation
+                            # every launch, look at EVERY agent's CLI (Claude's, Codex's, agy) and
+                            # update one that's behind on its own instead of waiting for a click --
+                            # when npm installed it (a native Claude install updates itself), and
+                            # agy always (`agy update`). A live conversation
                             # is paused for it, never mid-reply; what you type meanwhile goes out
                             # afterwards, on the same conversation. Set
                             # CLAUDE_OVERLAY_CLI_AUTO_UPDATE=0 for the notice and button only.
@@ -652,6 +657,21 @@ CODEX_EFFORT_LEVELS = [("Low", "low"), ("Medium", "medium"), ("High", "high"),
 CODEX_SYSTEM_APPEND = SYSTEM_APPEND.replace(
     "never use a structured multiple-choice question tool",
     "never use a structured question or user-input tool")
+
+# ── AGY mode ────────────────────────────────────────────────────────────────
+# The titlebar's third agent: Google's Antigravity CLI (`agy`), on the user's own agy
+# sign-in (its "Continue with Google" login — no API key), driven over `agy acp`: the Agent
+# Client Protocol, JSON-RPC on stdio (see agyworker.py). Its model and its "Thinking Level"
+# are session options; the ⚡ menu sets the level, the model menu the model.
+AGY_MODEL = ""                  # "" → agy's own default model
+AGY_EFFORT = "low"              # agy's Thinking Level: low / medium / high / xhigh, or "" for
+                                # agy's own setting. Low for the same reason CODEX_EFFORT is:
+                                # a floating chat lives on quick turnaround.
+AGY_EFFORT_LEVELS = [("Low", "low"), ("Medium", "medium"), ("High", "high"),
+                     ("Extra", "xhigh"), ("Default (your agy setting)", "")]   # fallback when
+                                                        # agy hasn't reported its own levels
+AGY_SYSTEM_APPEND = CODEX_SYSTEM_APPEND    # appended to agy's own system prompt per session
+                                           # (_meta.antigravity.systemPrompt.append)
 if IS_MAC:
     # Claude only, so it is added AFTER the Codex brief is derived above (Codex has its own
     # sandbox and its own approvals). On a Mac whose policy sandboxes Claude Code's commands
@@ -707,6 +727,30 @@ CODEX_THEMES = {
 FONT_CODEX_TITLE = ["Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI"]
 if IS_MAC:
     FONT_CODEX_TITLE = ["Helvetica Neue", "PingFang TC"]
+
+# The AGY palettes: the same roles and the same collision pattern as Claude's and Codex's
+# (light: field == on_accent, user_card == hover; dark: border == sel), so live switching
+# can map any of the three onto any other. The look: a deep teal as the one accent, on
+# faintly green-tinted neutrals; dark mode's accent is bright enough to carry dark text.
+AGY_THEMES = {
+    "light": {
+        "bg": "#FAFCFB", "field": "#FFFFFF", "user_card": "#E4F3EF",
+        "text": "#13201D", "muted": "#4E605B", "faint": "#869691",
+        "accent": "#0E8576", "accent_hi": "#0A6B5F", "on_accent": "#FFFFFF",
+        "border": "#DCE7E4", "tool_bg": "#EFF5F3", "err": "#D9363E",
+        "sel": "#C8EAE2", "hover": "#E4F3EF",
+        "warn": "#D98200", "menu_hi": "#E4F3EF", "on_menu_hi": "#13201D",
+    },
+    "dark": {
+        "bg": "#121816", "field": "#19211F", "user_card": "#21332F",
+        "text": "#E4EEEB", "muted": "#9CB0AA", "faint": "#667973",
+        "accent": "#3EC4B0", "accent_hi": "#64D6C5", "on_accent": "#05211C",
+        "border": "#2A3835", "tool_bg": "#18201E", "err": "#FF6B6B",
+        "sel": "#2A3835", "hover": "#1F2927",
+        "warn": "#F2A93B", "menu_hi": "#21332F", "on_menu_hi": "#E4EEEB",
+    },
+}
+FONT_AGY_TITLE = list(FONT_CODEX_TITLE)
 
 # ── per-machine overrides: config.json ──────────────────────────────────────
 # Every constant above is a COMMITTED default — editing this file to taste dirties the
@@ -835,12 +879,14 @@ _USER_CONFIG_KEYS = {
     "OVERLAY_AUTO_UPDATE": _v_bool,            # false = the overlay's own notice + button only
     "TELEMETRY": _v_bool,                      # false = never send the anonymous usage ping
     "TELEMETRY_URL": _v_telemetry_url,         # "" = no endpoint; https only, see telemetry.state
-    # Codex mode (the titlebar Claude ⇄ Codex switch)
-    "PROVIDER": _v_choice("claude", "codex"),  # seeds the first launch; the switch remembers
+    # Codex and AGY modes (the titlebar Claude | Codex | AGY switch)
+    "PROVIDER": _v_choice("claude", "codex", "agy"),  # seeds the first launch; the switch remembers
     "CODEX_MODEL": _v_str,
     "CODEX_EFFORT": _v_choice("", "auto", "low", "medium", "high", "xhigh", "max", "ultra"),
     "CODEX_SANDBOX": _v_choice("workspace-write", "danger-full-access"),
     "CODEX_APPROVALS_REVIEWER": _v_choice("auto_review", "user"),
+    "AGY_MODEL": _v_str,
+    "AGY_EFFORT": _v_choice("", "low", "medium", "high", "xhigh"),
     # capture
     "AUTO_SCREENSHOT_DEFAULT": _v_bool,
     "SHOT_SCOPE": _v_choice("screens", "window"),
