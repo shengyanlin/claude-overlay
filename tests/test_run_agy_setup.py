@@ -6,7 +6,8 @@ import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="the cmd.exe launch")
 
-import win32utils  # noqa: E402  (Windows-only module)
+if sys.platform == "win32":      # importing it elsewhere fails at collection (ctypes.windll)
+    import win32utils
 
 
 def test_it_runs_the_script_in_the_app_folder_and_returns_its_exit_code(tmp_path, monkeypatch):
