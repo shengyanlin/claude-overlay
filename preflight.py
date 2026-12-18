@@ -209,9 +209,35 @@ def _codex_cli_path():
     return shutil.which("codex", path=os.pathsep.join(extra + [os.environ.get("PATH", "")]))
 
 
+def _agy_cli_path():
+    """Where the `agy` CLI (AGY mode's Antigravity CLI) is: PATH, plus the folder Google's
+    installer puts it in (%LOCALAPPDATA%\\agy\\bin; ~/.local/bin elsewhere), which a session
+    started before the install doesn't have on PATH yet."""
+    import shutil
+    if sys.platform == "win32":
+        extra = ([os.path.join(os.environ["LOCALAPPDATA"], "agy", "bin")]
+                 if os.environ.get("LOCALAPPDATA") else [])
+    else:
+        extra = [os.path.join(os.path.expanduser("~"), ".local", "bin")]
+    return shutil.which("agy", path=os.pathsep.join(extra + [os.environ.get("PATH", "")]))
+
+
+def _agy_signed_in(exe):
+    """True / False from `agy login --status` (exit 0 = signed in), None when it can't
+    tell (it didn't start, or took too long). agy reads its own stored login; no window."""
+    try:
+        r = subprocess.run([exe, "login", "--status"], capture_output=True, timeout=20,
+                           stdin=subprocess.DEVNULL,
+                           creationflags=0x08000000 if sys.platform == "win32" else 0)
+    except Exception:
+        return None
+    return r.returncode == 0
+
+
 def check():
     """Every environment problem we can name, worst first. Pure inspection — nothing here
-    starts the app, opens a window or contacts the network."""
+    starts the app, opens a window or contacts the network (the one CLI it asks anything,
+    `agy login --status`, answers from agy's stored login)."""
     problems = []
 
     if sys.version_info < MIN_PYTHON:
@@ -369,6 +395,23 @@ def check():
             "Install it (npm install -g @openai/codex, needs Node.js 18+) and sign in with "
             "`codex login` once in a terminal - or double-click install-codex.cmd in the "
             "app folder, which does both."))
+    # Same for AGY, the third agent: WARN, never FAIL. Installed but signed out is worth a
+    # line too -- every AGY message would fail, and the fix is one command.
+    agy = _agy_cli_path()
+    if not agy:
+        problems.append(Problem(
+            WARN, "agy-cli",
+            "the `agy` CLI (the Antigravity CLI) isn't installed - Claude mode works, but "
+            "the titlebar's AGY switch has nothing to drive",
+            "Double-click install-agy.cmd in the app folder (it installs agy with Google's "
+            "installer and signs you in) - or in PowerShell run "
+            "`irm https://antigravity.google/cli/install.ps1 | iex`, then `agy login`."))
+    elif _agy_signed_in(agy) is False:
+        problems.append(Problem(
+            WARN, "agy-login",
+            "the `agy` CLI is installed but not signed in - AGY mode's messages would fail",
+            "Run `agy login` once in a terminal (a browser opens) - or double-click "
+            "install-agy.cmd in the app folder."))
 
     problems.sort(key=lambda p: 0 if p.level == FAIL else 1)
     return problems

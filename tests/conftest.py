@@ -160,6 +160,7 @@ def _overlay_singleton():
     mp = pytest.MonkeyPatch()
     mp.setattr(co, "ClaudeWorker", FakeWorker)
     mp.setattr(co, "CodexWorker", FakeWorker)     # the titlebar switch builds this one
+    mp.setattr(co, "AgyWorker", FakeWorker)       # …and this one
     # Both CLIs "installed", whatever this machine has: a CI runner has no codex, and the
     # switch tests must not depend on it. Tests of the missing-CLI path patch it per test.
     mp.setattr(co.Overlay, "_cli_available", lambda self, provider: True)
@@ -273,9 +274,10 @@ def _clean_overlay(ov):
     ov._quota = None                    # allowance readings are per-test: a leaked one would
     ov._quota_polled = None             # take the gauge slot away from the next test's context
     ov._quota_said = None
-    ov._cli_ok = {"claude": True, "codex": True}
+    ov._cli_ok = {"claude": True, "codex": True, "agy": True}
     ov.__dict__.pop("_ring_told", None)   # …per agent, across Claude <-> Codex switches
     ov._codex_setup_btn_ref = None        # a "Set up Codex" click left working can't leak
+    ov._agy_setup_btn_ref = None          # …nor a "Set up AGY" one
     ov._ring_explained = False          # the ring introduces itself once; a leaked flag would
                                         # silence the introduction in whichever test runs next
     try:

@@ -34,8 +34,8 @@ It drives **your own** `claude` CLI login, so it uses your existing Claude subsc
   in the open spreadsheet. No file path needed.
 - 🪟 **Stays out of your way.** Frameless and always on top; collapses to a small orb, and
   shows a ✓ on it when a reply finishes.
-- 🔀 **Claude or Codex.** One switch in the title bar puts OpenAI's Codex behind the same
-  window, on your own `codex` login.
+- 🔀 **Claude, Codex or AGY.** One switch in the title bar puts OpenAI's Codex or Google's
+  Antigravity (AGY) behind the same window, on your own `codex` or `agy` login.
 - 🖼️ **Images and files.** Paste an image, or attach a PDF, Word or PowerPoint file.
 - 🔁 **Conversations survive restarts.** Reopen it and resume where you left off.
 - 🏷️ **Run several at once.** Name each overlay for the task it's on.
@@ -50,7 +50,8 @@ More examples: **[what a floating overlay is good for](docs/use-cases.md)**.
 ## Install
 
 You need a Claude subscription. The setup script installs everything else it finds
-missing: Python, the `claude` CLI, and (optionally) the `codex` CLI.
+missing: Python, the `claude` CLI, and (optionally) the `codex` CLI and Google's `agy` CLI
+(`agy` on Windows for now).
 
 **1. Get the folder**
 
@@ -85,7 +86,7 @@ Full walkthroughs, installing by hand, and locked-down work laptops:
 | Paste an image | `Ctrl+V` (`⌘V` on a Mac) |
 | Attach a file, capture only the active window, go read-only | the **⚙** menu |
 | Switch model, or how hard it thinks | click the status line at the bottom |
-| Switch between Claude and Codex | the **Claude \| Codex** switch in the title bar |
+| Switch between Claude, Codex and AGY | the **Claude \| Codex \| AGY** switch in the title bar |
 | Start a new conversation | **Clear** |
 | Move / resize | drag the title bar / drag any edge |
 
@@ -129,6 +130,9 @@ means it can change things you didn't intend.
 
 - To make it look and answer but change nothing, turn on **⚙ → Read-only**.
 - To start that way every time, set `"PERMISSION_MODE": "plan"` in `config.json`.
+- In AGY mode, Read-only shows an **Allow / Deny** card before every file change and every
+  command. Two things agy still allows on its own: writing in your Temp folder, and
+  whatever your own agy settings allow.
 
 Read the full note, including what the overlay reads from your stored login, before
 relying on it: **[permissions and security](docs/security-note.md)**.
@@ -141,15 +145,21 @@ Nothing you type, nothing the model says and no part of your screen is in it. **
 in this release, and it is opt-out**: set `DO_NOT_TRACK=1` or `CLAUDE_OVERLAY_TELEMETRY=0`
 to turn it off. Full details: [PRIVACY.md](PRIVACY.md).
 
+Your conversations themselves, with their screenshots, go to the agent you picked, on
+your own account: Anthropic for Claude, OpenAI for Codex, Google for AGY.
+
 ## How it works
 
 ```
 Overlay (Tkinter UI)  →  claude-agent-sdk  →  your `claude` CLI  →  Anthropic
+                      →  codex app-server  →  your `codex` CLI   →  OpenAI   (Codex mode)
+                      →  agy acp (ACP)     →  your `agy` CLI     →  Google   (AGY mode)
         ▲ screenshots (Pillow ImageGrab, one image per monitor)
 ```
 
-The overlay is not an API client. It starts the `claude` CLI you already have installed
-and talks to it, which is why your subscription and login are the ones used. The same
+The overlay is not an API client. It starts the CLI you already have installed
+(`claude`, or `codex` / `agy` in Codex and AGY mode) and talks to it, which is why your
+subscription and login are the ones used. The same
 code runs on both systems; only the layer that talks to the operating system differs
 (`win32utils.py` on Windows, `macutils.py` on macOS).
 

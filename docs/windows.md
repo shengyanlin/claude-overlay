@@ -15,8 +15,8 @@ Pick whichever you like — all three end with the overlay ready to run.
 
 Get the repo, then double-click **`setup.cmd`**. It checks Python,
 **auto-installs the `claude` CLI if it's missing** (and offers to log you in), does the same
-for the **`codex` CLI** (Codex mode; skipped without fuss if npm can't be had), and
-installs the Python packages — so even a fresh machine is one double-click from ready.
+for the **`codex` CLI** (Codex mode; skipped without fuss if npm can't be had) and Google's
+**`agy` CLI** (AGY mode), and installs the Python packages — so even a fresh machine is one double-click from ready.
 
 ```
 git clone https://github.com/shengyanlin/claude-overlay.git
@@ -97,6 +97,17 @@ npm install -g @openai/codex
 codex login
 ```
 **Verify:** `codex --version` and `codex login status`. Claude mode doesn't need it.
+
+### 4. Antigravity CLI — for AGY mode (optional)
+The switch's third side, **AGY**, puts Google's Antigravity agent behind the same window, on
+**your own** `agy` sign-in: your Antigravity plan, no API key. `setup.cmd` installs it with
+Google's own installer (into `%LOCALAPPDATA%\agy\bin`, no admin; the installer checks the
+download against Google's published checksum) and offers `agy login`. By hand, in PowerShell:
+```
+irm https://antigravity.google/cli/install.ps1 | iex
+agy login
+```
+**Verify:** `agy --version` and `agy login --status`. Claude mode doesn't need it.
 
 ---
 

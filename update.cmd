@@ -367,6 +367,14 @@ rem holds THIS window open itself (the app's Update button would close it on suc
 rem the reason with it) and leaves a note the overlay shows at its next launch.
 call "%~dp0install-codex.cmd" --from-update
 
+rem --- AGY mode needs the agy CLI ----------------------------------------------
+rem The same reasoning as Codex just above, for the titlebar's third agent: an install
+rem older than AGY mode never got the Antigravity CLI from setup.cmd, so the update sets it
+rem up -- install-agy.cmd asks first, remembers a "no", runs Google's installer and offers
+rem `agy login`. Never fatal: Claude mode doesn't need it, and its exit code is not checked
+rem here (a failed setup holds this window open itself and leaves a note for the overlay).
+call "%~dp0install-agy.cmd" --from-update
+
 rem --- prove the updated install can actually start ---------------------------
 rem Checking here is the whole difference between "it broke and I don't know why" and
 rem "the update told me". preflight loads the app exactly the way the launcher will.

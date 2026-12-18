@@ -34,6 +34,7 @@ STDERR, so the version is parsed from stdout ONLY (a stderr nag can contain a st
 
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -48,6 +49,16 @@ _CACHE_PATH = Path.home() / ".claude-overlay" / "cli_update_cache.json"
 # existing callers (and their tests, which patch the module globals) are unchanged.
 _CODEX_PKG = "@openai/codex"
 _CODEX_CACHE_PATH = Path.home() / ".claude-overlay" / "codex_update_cache.json"
+# The AGY side (the Antigravity CLI, `agy`) is no npm package: Google's installer drops one
+# native binary into %LOCALAPPDATA%\agy\bin (~/.local/bin elsewhere). Its latest version is
+# the one in the release manifest that installer reads, and `agy update` updates it in
+# place. agy updates itself in the background too, but the overlay only ever runs `agy acp`,
+# so it keeps agy current itself rather than counting on that. None of it needs npm.
+_AGY_CACHE_PATH = Path.home() / ".claude-overlay" / "agy_update_cache.json"
+_AGY_MANIFEST_BASE = ("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"
+                      "/manifests/")
+_AGY_MANIFEST_TIMEOUT = 10                 # one small JSON file
+_AGY_VERSION_TIMEOUT = 20                  # `agy --version`: a ~300 MB binary, ~2 s warm
 _CHECK_INTERVAL_S = 24 * 60 * 60          # re-query the registry at most once/day
 _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 _NPM_VIEW_TIMEOUT = 25                     # registry lookup (cache miss only)
@@ -62,6 +73,8 @@ def npm_prefix(cli="claude"):
     other installer. run_update installs into exactly this folder (--prefix): npm's own
     configured prefix may have moved since (an .npmrc), and an update landing there would add
     a copy that never runs — the CLI would look behind, and be updated, at every launch."""
+    if cli == "agy":
+        return None                      # Google's native binary; npm never installs it
     pkg = _CODEX_PKG if cli == "codex" else _PKG
     exe = shutil.which("codex" if cli == "codex" else "claude")
     if not exe or os.path.splitext(exe)[1].lower() not in (".cmd", ".bat", ".ps1", ""):
@@ -82,6 +95,32 @@ def npm_prefix(cli="claude"):
 def npm_managed(cli="claude"):
     """True when npm's global install is the CLI that runs (see npm_prefix)."""
     return npm_prefix(cli) is not None
+
+
+def can_auto_update(cli="claude"):
+    """Whether the launch-time auto-update may update this CLI on its own. Claude and Codex:
+    only an npm global install (a native Claude install updates itself, and any other
+    installer isn't npm's to touch). AGY: whenever agy is installed -- `agy update` is how
+    agy updates itself, and the overlay, which only runs `agy acp`, may be the only thing
+    that ever asks it to."""
+    if cli == "agy":
+        return agy_path() is not None
+    return npm_managed(cli)
+
+
+def agy_path():
+    """The `agy` binary that runs, or None: the one on PATH, else where Google's installer
+    puts it (%LOCALAPPDATA%\\agy\\bin\\agy.exe; ~/.local/bin/agy off Windows) -- a session
+    started before the install has a PATH without that folder."""
+    exe = shutil.which("agy")
+    if exe:
+        return exe
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA")
+        cand = os.path.join(base, "agy", "bin", "agy.exe") if base else ""
+    else:
+        cand = os.path.join(os.path.expanduser("~"), ".local", "bin", "agy")
+    return cand if cand and os.path.isfile(cand) else None
 
 
 def _find_npm():
@@ -316,6 +355,72 @@ def codex_version():
     return m.group(1) if m else None
 
 
+def _run_exe(argv, timeout):
+    """Run a native binary directly (no cmd /c: agy is an .exe, not an npm shim), capturing
+    stdout+stderr as decoded UTF-8. (returncode, stdout, stderr), or None if it couldn't
+    even start. Never raises."""
+    try:
+        r = subprocess.run(argv, capture_output=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL, creationflags=_CREATE_NO_WINDOW)
+    except Exception:
+        return None
+    dec = lambda b: (b or b"").decode("utf-8", "replace")
+    return (r.returncode, dec(r.stdout), dec(r.stderr))
+
+
+def agy_version():
+    """The installed `agy` CLI's version ('1.6.0') or None. `agy --version` prints just the
+    version."""
+    exe = agy_path()
+    if not exe:
+        return None
+    res = _run_exe([exe, "--version"], _AGY_VERSION_TIMEOUT)
+    if not res or res[0] != 0:
+        return None
+    m = re.search(r"\b(\d+\.\d+\.\d+)\b", res[1])
+    return m.group(1) if m else None
+
+
+def _agy_platform():
+    """This machine's name in agy's release manifests, as Google's installers spell it
+    (install.ps1 reads PROCESSOR_ARCHITEW6432 first, so a 32-bit Python on 64-bit Windows
+    still names the 64-bit build), or None where agy ships no build."""
+    machine = platform.machine().lower()
+    if sys.platform == "win32":
+        arch = (os.environ.get("PROCESSOR_ARCHITEW6432")
+                or os.environ.get("PROCESSOR_ARCHITECTURE") or machine).upper()
+        return {"AMD64": "windows_amd64", "X86_64": "windows_amd64",
+                "ARM64": "windows_arm64"}.get(arch)
+    arch = {"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}.get(machine)
+    if not arch:
+        return None
+    if sys.platform == "darwin":
+        return f"darwin_{arch}"
+    if sys.platform.startswith("linux"):
+        return f"linux_{arch}"
+    return None
+
+
+def _agy_latest():
+    """The version in agy's release manifest for this platform -- the one Google's installer
+    would install, and `agy update` would update to -- or None (offline, a proxy block, an
+    unexpected answer). Python's own HTTPS, which on Windows trusts the system's roots."""
+    plat = _agy_platform()
+    if not plat:
+        return None
+    try:
+        import urllib.request
+        req = urllib.request.Request(_AGY_MANIFEST_BASE + plat + ".json",
+                                     headers={"User-Agent": "claude-overlay"})
+        with urllib.request.urlopen(req, timeout=_AGY_MANIFEST_TIMEOUT) as r:
+            data = json.loads(r.read(65536).decode("utf-8", "replace"))
+    except Exception:
+        return None
+    v = data.get("version") if isinstance(data, dict) else None
+    m = re.fullmatch(r"\s*(\d+\.\d+\.\d+)\s*", v) if isinstance(v, str) else None
+    return m.group(1) if m else None
+
+
 def _npm_latest(pkg=None):
     """The latest published version of the package on the npm registry (the exact version
     `npm install -g <pkg>@latest` would install), or None. Parses STDOUT only — npm's upgrade
@@ -368,6 +473,8 @@ def _spec(cli):
     at call time, so a test that patches the module's Claude globals still sees them."""
     if cli == "codex":
         return _CODEX_PKG, _CODEX_CACHE_PATH, codex_version, lambda: _npm_latest(_CODEX_PKG)
+    if cli == "agy":
+        return None, _AGY_CACHE_PATH, agy_version, _agy_latest
     return _PKG, _CACHE_PATH, installed_version, _npm_latest
 
 
@@ -377,8 +484,9 @@ def check_update(force=False, cli="claude"):
     Returns {"installed": "2.1.198", "latest": "2.1.204", "behind": True} — or None on ANY
     failure (no npm, offline, proxy block, unparseable output) so the caller simply shows no
     notice. Throttled: a cache newer than _CHECK_INTERVAL_S short-circuits the slow node/npm
-    calls (pass force=True to bypass, e.g. right after an update)."""
-    if _find_npm() is None:
+    calls (pass force=True to bypass, e.g. right after an update). AGY needs no npm: its
+    latest version comes from Google's release manifest."""
+    if cli != "agy" and _find_npm() is None:
         return None
     _pkg, cache, installed, latest_of = _spec(cli)
     if not force:
@@ -429,7 +537,10 @@ def run_update(cli="claude"):
 
     Returns (True, new_version) on success — after which the cache is refreshed to not-behind
     so the notice won't re-fire — or (False, short_reason) on failure. Never raises; the caller
-    can always fall back to running the npm command by hand."""
+    can always fall back to running the npm command by hand. cli="agy" runs `agy update`
+    instead (see _run_agy_update)."""
+    if cli == "agy":
+        return _run_agy_update()
     if _find_npm() is None:
         return (False, "npm not found on PATH")
     pkg, cache, installed, _latest = _spec(cli)
@@ -451,4 +562,48 @@ def run_update(cli="claude"):
         return (False, reason)
     new = installed() or "latest"
     _save_cache({"installed": new, "latest": new, "behind": False}, cache)
+    return (True, new)
+
+
+def _agy_failure_reason(rc, out, err):
+    """A short, user-facing reason for a failed `agy update`. A running agy holds agy.exe --
+    the overlay's own AGY side is paused for the update, but a terminal running agy, or the
+    Antigravity app, can still have it -- and Windows can't replace a running binary in
+    place. Otherwise agy's last line, minus its status glyph."""
+    blob = (err or "") + "\n" + (out or "")
+    low = blob.lower()
+    if any(k in low for k in ("being used by another process", "sharing violation",
+                              "resource busy", "text file busy", "ebusy")):
+        return ("a running agy process is using the CLI, so it can't be replaced — close "
+                "other agy windows (a terminal running agy, the Antigravity app) and try again")
+    if "access is denied" in low or "permission denied" in low:
+        return "permission denied replacing the agy binary"
+    for line in reversed(blob.splitlines()):
+        s = re.sub(r"^[^\w(\[]+", "", line.strip()).strip().rstrip(".")
+        if s:
+            return s[:_REASON_MAX]
+    return f"agy update exited with code {rc}"
+
+
+def _run_agy_update():
+    """`agy update` -- agy's own updater, which knows where its binary lives and how to swap
+    it. (True, new version) on success, the cache then marked not-behind; (False, reason)
+    otherwise. An update that exits 0 but leaves agy older than the latest version this
+    module last saw is a failure too: a notice that came back at the next launch would
+    otherwise say the update worked."""
+    exe = agy_path()
+    if not exe:
+        return (False, "the agy CLI isn't installed")
+    res = _run_exe([exe, "update"], _INSTALL_TIMEOUT)
+    if not res:
+        return (False, "couldn't launch agy")
+    rc, out, err = res
+    if rc != 0:
+        return (False, _agy_failure_reason(rc, out, err))
+    new = agy_version()
+    known = ((_load_cache(_AGY_CACHE_PATH) or {}).get("result") or {}).get("latest")
+    if new and isinstance(known, str) and _parse_ver(new) < _parse_ver(known):
+        return (False, f"agy update finished, but agy still reports v{new} (latest is v{known})")
+    new = new or "latest"
+    _save_cache({"installed": new, "latest": new, "behind": False}, _AGY_CACHE_PATH)
     return (True, new)

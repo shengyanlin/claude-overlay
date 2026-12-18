@@ -1,7 +1,7 @@
 """UI tests for the launch-time CLI auto-update (CLI_AUTO_UPDATE, on by default).
 
-At every launch the overlay looks at BOTH CLIs; one that's behind and that npm installed is
-updated without a click. The live agent's CLI is held open by its worker (claude.exe, Codex's
+At every launch the overlay looks at EVERY agent's CLI; one that's behind and that the overlay
+can update (npm installed it, or it is agy, which `agy update` updates) is updated without a click. The live agent's CLI is held open by its worker (claude.exe, Codex's
 app-server), so that worker is paused for the update -- never mid-reply -- and resumed on the
 same conversation. One update runs at a time, the button's and the automatic ones alike.
 No npm is ever run: cliupdate is patched, and background threads run inline so each test
@@ -52,7 +52,7 @@ def _deliver(ov):
         ov._handle(kind, payload)
 
 
-def _patch_check(monkeypatch, behind=("claude",), managed=("claude", "codex")):
+def _patch_check(monkeypatch, behind=("claude",), managed=("claude", "codex", "agy")):
     asked = []
 
     def check_update(force=False, cli="claude"):
@@ -60,6 +60,8 @@ def _patch_check(monkeypatch, behind=("claude",), managed=("claude", "codex")):
         return dict(INFO, behind=cli in behind)
     monkeypatch.setattr(cliupdate, "check_update", check_update)
     monkeypatch.setattr(cliupdate, "npm_managed", lambda cli="claude": cli in managed)
+    monkeypatch.setattr(cliupdate, "can_auto_update", lambda cli="claude": cli in managed,
+                        raising=False)
     return asked
 
 
@@ -75,12 +77,13 @@ def _patch_update(monkeypatch, result=(True, "2.1.204")):
 
 # ── the launch check ──
 
-def test_the_launch_check_asks_about_both_clis_fresh(ov, monkeypatch):
-    asked = _patch_check(monkeypatch, behind=("claude", "codex"))
+def test_the_launch_check_asks_about_every_cli_fresh(ov, monkeypatch):
+    asked = _patch_check(monkeypatch, behind=("claude", "codex", "agy"))
     conftest.REAL_CHECK_CLI_UPDATE(ov)
-    assert asked == [("claude", True), ("codex", True)]       # the live agent's first, no cache
+    assert asked == [("claude", True), ("codex", True), ("agy", True)]   # live agent's first
     kinds = [(k, p["cli"]) for k, p in _drain(ov)]
-    assert kinds == [("cli_auto_update", "claude"), ("cli_auto_update", "codex")]
+    assert kinds == [("cli_auto_update", "claude"), ("cli_auto_update", "codex"),
+                     ("cli_auto_update", "agy")]
 
 
 def test_a_cli_npm_did_not_install_gets_the_notice_instead(ov, monkeypatch):
@@ -102,7 +105,7 @@ def test_the_switch_does_not_ask_again(ov, monkeypatch):
     asked = _patch_check(monkeypatch, behind=())
     conftest.REAL_CHECK_CLI_UPDATE(ov)
     conftest.REAL_CHECK_CLI_UPDATE(ov)
-    assert len(asked) == 2
+    assert len(asked) == 3
 
 
 # ── the update ──

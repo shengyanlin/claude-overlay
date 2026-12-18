@@ -5,6 +5,30 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+On Windows the overlay gains a third agent: Google's Antigravity, on your own `agy` sign-in.
+
+### Added
+- **AGY mode.** The title bar's switch now reads **Claude | Codex | AGY**. AGY drives the
+  Antigravity CLI (`agy`) you have installed and signed in to, so it runs on your own
+  Antigravity plan with no API key. It sees your screen and takes images and files. It can
+  pick up past conversations, and it follows the overlay's MCP settings. The status line
+  picks the model and how hard it thinks. The ring shows how much of your weekly allowance
+  is left. Full access lets it work without asking. Read-only shows an **Allow / Deny** card
+  before every file change and every command, except what agy allows on its own: writing
+  in your Temp folder, and your own agy settings' allow rules. A signed-out `agy` is
+  announced and your message is held until you sign in. macOS follows.
+- **Setup installs the Antigravity CLI.** `setup.cmd` installs `agy` with Google's own
+  installer, which checks the download against Google's published checksum and needs no
+  admin rights. It then offers `agy login`. `update.cmd` and the overlay's one-click Update
+  ask first and remember a "no". Clicking **AGY** while `agy` is missing or signed out
+  offers a one-click **Install Antigravity CLI & sign in** button. A setup that didn't
+  finish is reported at the next launch, with a retry.
+- **The Antigravity CLI stays current.** Each launch also checks `agy`. A behind `agy` is
+  updated with `agy update`, so it stays current even though the overlay is the only thing
+  that runs it. If AGY is the agent in use, it waits for the reply to finish and resumes
+  the conversation afterwards.
+- **Diagnose checks AGY.** `Diagnose.cmd` reports whether `agy` is installed and signed in.
+
 ## [1.31.0] - 2026-12-11
 
 On Windows the global hotkey hides the overlay reliably, and the overlay can now hide itself

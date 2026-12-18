@@ -30,7 +30,9 @@ Overridable: `WORKING_DIR`, `MODEL`, `MODEL_MENU_FILTER`, `QUEUE_MESSAGES`, `EFF
 `SHOT_FORMAT`, `SHOT_JPEG_QUALITY`, `SHOT_DEDUPE_BITS`, `HIDE_SCREENSHOT_TOOL`, `THEME`,
 `SHOW_IN_SCREEN_SHARE_DEFAULT`, `TASKBAR_BUTTON`, `HOTKEY`, `WINDOW_ALPHA`,
 `CORNER_RADIUS`, `ORB_SIZE`, `FONT_SANS` / `FONT_SERIF` / `FONT_MONO`, and for Codex mode
-`CODEX_MODEL`, `CODEX_EFFORT`, `CODEX_SANDBOX`, `CODEX_APPROVALS_REVIEWER`.
+`CODEX_MODEL`, `CODEX_EFFORT`, `CODEX_SANDBOX`, `CODEX_APPROVALS_REVIEWER`, and for AGY mode
+`AGY_MODEL` (empty = your agy default) and `AGY_EFFORT` (`low` / `medium` / `high` / `xhigh`,
+or empty for your own agy setting).
 
 Precedence, weakest to strongest: the constants in `config.py` < `config.json` < an
 explicitly set `CLAUDE_OVERLAY_*` env var — and the remembered ⚙-toggle state
