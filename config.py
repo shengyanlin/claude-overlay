@@ -659,7 +659,7 @@ CODEX_SYSTEM_APPEND = SYSTEM_APPEND.replace(
     "never use a structured question or user-input tool")
 
 # ── AGY mode ────────────────────────────────────────────────────────────────
-# The titlebar's third agent: Google's Antigravity CLI (`agy`), on the user's own agy
+# The titlebar's third agent: Google's AGY CLI (`agy`), on the user's own agy
 # sign-in (its "Continue with Google" login — no API key), driven over `agy acp`: the Agent
 # Client Protocol, JSON-RPC on stdio (see agyworker.py). Its model and its "Thinking Level"
 # are session options; the ⚡ menu sets the level, the model menu the model.

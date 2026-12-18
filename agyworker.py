@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """The background AGY worker: the third agent behind the titlebar's Claude | Codex | AGY switch.
 
-Drives Google's Antigravity CLI (`agy`) over `agy acp` — the Agent Client Protocol, newline-
+Drives Google's AGY CLI (`agy`) over `agy acp` — the Agent Client Protocol, newline-
 delimited JSON-RPC 2.0 on stdio, the same protocol editors use to host an agent — on the
 user's own agy sign-in ("Continue with Google"; no API key is read or passed). It speaks the
 UI's existing event vocabulary ("delta", "think", "tool", "result", "turn_done", "ctx", …),
@@ -16,7 +16,9 @@ Where ACP differs from Codex's app-server, and why the code looks the way it doe
     ("prompt_done", …) back into the inbox; the turn's notifications stream meanwhile.
   - Permission is asked per tool call (session/request_permission, with option ids to pick
     from), not per sandbox step. Read-only maps to agy's "default" mode, where agy asks
-    before edits and commands, and every ask becomes an in-chat card; Full access
+    before edits and commands, and every ask becomes an in-chat card. agy's own "allow"
+    rules still win in every mode, and `agy acp` takes no per-session settings, so
+    Read-only can only warn about them (_warn_allow_rules). Full access
     (bypassPermissions) maps to agy's "auto" mode and the worker answers what agy still
     asks with "allow" itself — the Claude side's no-prompt experience.
   - The allowance and the login are not on the protocol: `agy usage --json` and
@@ -34,6 +36,7 @@ import collections
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -167,6 +170,10 @@ _IMAGE_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 # The overlay's permission mode → agy's session mode. See the module docstring.
 _AGY_MODES = {"plan": "default", "bypassPermissions": "auto", "auto": "auto",
               "acceptEdits": "accept-edits", "default": "default"}
+# agy's own permission rules (Google's docs: they "take precedence across all execution
+# modes"): an "allow" for anything but reading runs even in Read-only.
+_AGY_SETTINGS = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
+_READ_RULES = ("read_file", "read_url")
 INSTALL_HINT = ("install it with  irm https://antigravity.google/cli/install.ps1 | iex  in "
                 "PowerShell, then run  agy login  in a terminal")
 
@@ -402,6 +409,7 @@ class AgyWorker(threading.Thread):
         self._gen = 0                          # bumped per process: a dead one's leftovers are ignored
         self._seq = 0                          # bumped per prompt: a stale prompt_done is ignored
         self._session_id = None
+        self._used = False                     # anything sent in this session (see _let_go)
         self._resume_id = None                 # set → the next _ensure_session resumes it
         self._turn = None                      # the in-flight turn (or compaction), or None
         self._turn_lock = threading.Lock()     # guards _turn / _asking / _cancel for interrupt()
@@ -425,6 +433,7 @@ class AgyWorker(threading.Thread):
         self._agy_effort = None                # the session's thought level, as agy reports it
         self._agy_mode_now = None              # the session's mode, as agy reports it
         self._announced_mode = None
+        self._ro_warned = False                # the allow-rules warning, said this Read-only spell
         self._model = AGY_MODEL or None        # explicit model override; None = agy's default
         self._perm = permission_mode or full_access_mode(
             PERMISSION_MODE, POLICY_FORBIDS_BYPASS, POLICY_FORBIDS_AUTO)
@@ -616,6 +625,36 @@ class AgyWorker(threading.Thread):
         rpc, self._rpc = self._rpc, None
         if rpc is not None:
             rpc.close()
+        self._let_go(self._session_id, self._used, wait=False)   # agy has let go of it now
+
+    def _let_go(self, sid, used, wait=True):
+        """A session being replaced: close it, and delete it if nothing was ever sent in it.
+        agy writes every session/new to disk (~0.4 MB, measured) and the overlay opens one
+        per launch and per Clear; session/list leaves the empty ones out, so they'd pile up
+        unseen. Closed first because `agy conversations clean` skips a conversation a
+        running agy still has open (Google's docs). `wait=False` at teardown: the process
+        is gone already, and the delete may outlive this one."""
+        if not sid:
+            return
+        rpc = self._rpc
+        if wait and rpc is not None and rpc.alive:
+            try:
+                rpc.request("session/close", {"sessionId": sid})
+            except Exception as e:
+                dbg("agy_close", f"{type(e).__name__}: {e}")
+        argv = agy_command()
+        if used or not argv or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", sid):
+            return
+        args = ["conversations", "clean", "--yes", sid]
+        if wait:
+            self._bg_cli("drop:" + sid, args)
+            return
+        try:
+            subprocess.Popen(argv + args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, cwd=WORKING_DIR,
+                             creationflags=_CREATE_NO_WINDOW)
+        except Exception:
+            pass
 
     # ── server lifecycle ──
     def _ensure_server(self):
@@ -628,7 +667,7 @@ class AgyWorker(threading.Thread):
             self._resume_id = self._session_id
         argv = agy_command()
         if not argv:
-            self.ui.put(("error", "The Antigravity CLI (agy) isn't installed. To use AGY, "
+            self.ui.put(("error", "The AGY CLI (agy) isn't installed. To use AGY, "
                                   + INSTALL_HINT + ", and send your message again."))
             return False
         self._gen += 1
@@ -636,7 +675,7 @@ class AgyWorker(threading.Thread):
         try:
             rpc = _Rpc(argv, self._inbox, self._gen)
         except Exception as e:
-            self.ui.put(("error", f"Couldn't start the Antigravity CLI ({' '.join(argv)}): "
+            self.ui.put(("error", f"Couldn't start the AGY CLI ({' '.join(argv)}): "
                                   f"{type(e).__name__}: {e}"))
             self.ui.put(("status", ""))
             return False
@@ -709,6 +748,11 @@ class AgyWorker(threading.Thread):
         if new_sid != self._session_id:
             self._usage = None                 # another conversation's context reading
             self._ctx_tokens = None
+            self._used = False
+        if sid:
+            # Resumed — even the same id after agy restarted: it may have been used elsewhere
+            # meanwhile, so it is never deleted as unused.
+            self._used = True
         self._session_id = new_sid
         modes = res.get("modes") if isinstance(res.get("modes"), dict) else {}
         self._agy_mode_now = modes.get("currentModeId") or self._agy_mode_now
@@ -804,6 +848,28 @@ class AgyWorker(threading.Thread):
         if mode != self._announced_mode:
             self._announced_mode = mode
             self.ui.put(("agy_mode", mode))
+        # Once per entry into Read-only — "plan" and a Full-access "default" are the same agy
+        # mode, so the mode change above can't be the trigger.
+        if self._perm != "plan":
+            self._ro_warned = False
+        elif not self._ro_warned:
+            self._ro_warned = True
+            self._warn_allow_rules()
+
+    def _warn_allow_rules(self):
+        """Read-only can't stop what agy's own settings allow without asking: say so."""
+        try:
+            rules = json.loads(_AGY_SETTINGS.read_text("utf-8")).get("permissions", {}).get("allow")
+        except Exception:
+            return                             # no settings file: nothing is pre-allowed
+        risky = [r for r in rules or [] if isinstance(r, str) and not r.startswith(_READ_RULES)]
+        if risky:
+            self.ui.put(("system", "⚠ Your agy settings have allow rules ("
+                                   + ", ".join(risky[:4]) + (" …" if len(risky) > 4 else "")
+                                   + "): what they allow runs without asking in every mode, "
+                                   "unless an ask or deny rule catches it — Read-only can't "
+                                   "stop those. Change them with  /permissions  in agy, or in "
+                                   f"{_AGY_SETTINGS}."))
 
     def _on_exit(self):
         rpc, self._rpc = self._rpc, None
@@ -884,7 +950,8 @@ class AgyWorker(threading.Thread):
             try:
                 r = subprocess.run(argv + args, capture_output=True, timeout=_CLI_TIMEOUT,
                                    cwd=WORKING_DIR, creationflags=_CREATE_NO_WINDOW)
-                res = (r.returncode, r.stdout.decode("utf-8", "replace"))
+                res = (r.returncode, r.stdout.decode("utf-8", "replace"),
+                       r.stderr.decode("utf-8", "replace"))
             except Exception as e:
                 res = e
             self._inbox.put(("bg", (None, tag, res)))
@@ -902,7 +969,10 @@ class AgyWorker(threading.Thread):
             if failed:
                 dbg("agy_auth", f"{type(res).__name__}: {res}")
                 return
-            self._set_auth(res[0] == 0)
+            # measured: offline, `login --status` exits 1 with "could not verify saved
+            # credentials" — that is not a sign-out
+            if res[0] == 0 or "could not verify" not in (res[1] + res[2]).lower():
+                self._set_auth(res[0] == 0)
         elif tag == "sessions":
             if gen != self._gen:
                 return
@@ -990,6 +1060,7 @@ class AgyWorker(threading.Thread):
     def _send_prompt(self, blocks, compact=False):
         """Write session/prompt now (from this thread, so it can't cross a session/cancel)
         and wait for its turn-long answer on a thread that posts prompt_done."""
+        self._used = True
         self._seq += 1
         seq, gen, rpc = self._seq, self._gen, self._rpc
         with self._turn_lock:
@@ -1120,6 +1191,7 @@ class AgyWorker(threading.Thread):
             self._deferred.append(("reset", None))   # once the old process is gone
             self._park_until_idle()
             return
+        self._let_go(self._session_id, self._used)
         self._session_id = None
         self._resume_id = None
         self._usage = None
@@ -1191,7 +1263,7 @@ class AgyWorker(threading.Thread):
             self._deferred.append(("resume", sid))   # once the old process is gone
             self._park_until_idle()
             return
-        prev = self._session_id
+        prev, prev_used = self._session_id, self._used
         self._resume_id = sid
         try:
             ok = self._ensure_session()
@@ -1199,6 +1271,8 @@ class AgyWorker(threading.Thread):
             dbg("agy_resume", f"{type(e).__name__}: {e}")
             ok = False
         if ok and self._session_id == sid:
+            if prev != sid:
+                self._let_go(prev, prev_used)  # the one the resume replaced
             self.ui.put(("resumed", None))
         else:
             self._session_id = prev
@@ -1355,15 +1429,16 @@ class AgyWorker(threading.Thread):
         if self._turn is not None:
             self._turn["last"] = time.monotonic()
         if self._auto_allow():
-            opt = _pick(opts, ("allow_once", "allow_always"))
+            opt = _pick(opts, ("allow_once",))
             if opt is not None:
                 self._rpc.respond(rid, {"outcome": {"outcome": "selected",
                                                     "optionId": opt.get("optionId")}})
                 return
         self._approvals[rid] = opts
         info = _approval_info(rid, tc)
-        # "Allow for this session" only where agy itself offers to remember the answer.
-        info["can_session"] = _pick(opts, ("allow_always",)) is not None
+        # Never "Allow for this session": agy's allow_always isn't session-scoped, it saves a
+        # permanent rule to its settings — one that would then outrank Read-only for good.
+        info["can_session"] = False
         self.ui.put(("approval", info))
 
     def _answer_approval(self, rid, decision):
@@ -1374,9 +1449,8 @@ class AgyWorker(threading.Thread):
         rpc = self._rpc
         if rpc is None:
             return
-        kinds = {"accept": ("allow_once", "allow_always"),
-                 "session": ("allow_always", "allow_once")}.get(
-                     decision, ("reject_once", "reject_always"))
+        kinds = (("allow_once",) if decision in ("accept", "session")
+                 else ("reject_once", "reject_always"))
         opt = _pick(opts, kinds)
         outcome = ({"outcome": "selected", "optionId": opt.get("optionId")} if opt is not None
                    else {"outcome": "cancelled"})

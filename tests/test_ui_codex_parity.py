@@ -107,6 +107,7 @@ def test_codex_cli_update_notice_only_for_the_live_agent(codex):
 def test_codex_update_pauses_and_restarts_codex_on_the_same_conversation(codex):
     old = codex.worker
     codex._session_id = "th-9"
+    codex._has_turns = True              # a conversation something was asked in
     codex._pause_codex()
     assert ("shutdown", ()) in old.calls and codex.busy
     codex._cli_update_target = "codex"

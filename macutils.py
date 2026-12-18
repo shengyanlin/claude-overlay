@@ -714,6 +714,18 @@ def run_codex_setup(repo=None):
                             env={"OV_PYTHON": sys.executable or ""}, cwd=repo)
 
 
+def run_agy_setup(repo=None):
+    """run_codex_setup for AGY mode: install-agy.sh --from-app in its own Terminal
+    window, waited for. The same exit codes (0 / 2 / 3), or None when it couldn't run at
+    all. Never raises; call it off the UI thread."""
+    repo = repo or _REPO_DIR
+    script = os.path.join(repo, "install-agy.sh")
+    if not os.path.exists(script):
+        return None
+    return _run_in_terminal(script, args=("--from-app",),
+                            env={"OV_PYTHON": sys.executable or ""}, cwd=repo)
+
+
 def _pooled(fn):
     """Give a function its own autorelease pool. The capture and paste helpers below run on
     Python threads (the type-ahead grab, the clipboard read), and a thread AppKit didn't

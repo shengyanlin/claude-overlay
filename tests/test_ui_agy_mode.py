@@ -1,4 +1,4 @@
-"""AGY mode: the titlebar's third agent (Google's Antigravity CLI over ACP, see agyworker.py).
+"""AGY mode: the titlebar's third agent (Google's AGY CLI over ACP, see agyworker.py).
 
 What has to hold: AGY's palette maps onto Claude's and Codex's role for role, so a live
 switch between any two leaves no foreign colour on screen; the switch builds the AGY worker
@@ -93,7 +93,7 @@ def test_startup_provider_accepts_agy_and_falls_back_in_switch_order(monkeypatch
     assert co._resolve_startup_provider("agy", {"claude": True, "codex": True, "agy": True}) \
         == ("agy", None)
     prov, note = co._resolve_startup_provider("agy", {"claude": False, "codex": True, "agy": False})
-    assert prov == "codex" and "Antigravity CLI (`agy`)" in note
+    assert prov == "codex" and "AGY CLI (`agy`)" in note
     assert co._resolve_startup_provider("agy", {"claude": False, "codex": False, "agy": False}) \
         == ("agy", None)
 
@@ -149,7 +149,7 @@ def test_agy_allowance_reaches_the_ring_and_names_itself(overlay):
                                          "status": None}))
     overlay._poll()
     assert overlay._quota_polled["windows"]["seven_day"]["utilization"] == 0.25
-    assert "Antigravity allowance" in chat_text(overlay)
+    assert "AGY allowance" in chat_text(overlay)
 
 
 def test_agy_sign_out_and_back_in_is_announced_and_holds_sends(overlay, monkeypatch):
@@ -260,7 +260,7 @@ def test_missing_agy_without_the_script_explains_by_hand(overlay, monkeypatch):
     assert overlay.switch_provider("agy") is False
     text = chat_text(overlay)
     how = "curl -fsSL https://antigravity.google" if co.IS_MAC else "irm https://antigravity.google"
-    assert "Antigravity CLI (`agy`)" in text and how in text      # each system's own installer
+    assert "AGY CLI (`agy`)" in text and how in text      # each system's own installer
 
 
 def test_agy_setup_button_runs_the_script_and_reports(overlay, monkeypatch):
@@ -312,11 +312,11 @@ def test_agy_introduction_once(overlay, monkeypatch):
 def test_agy_cli_update_result_names_agy(overlay):
     overlay._cli_update_target = "agy"
     overlay._show_cli_update_result((False, "network down"))
-    assert "Antigravity CLI update didn't complete" in chat_text(overlay)
+    assert "AGY CLI update didn't complete" in chat_text(overlay)
     assert "agy update" in chat_text(overlay)
     overlay._cli_update_target = "agy"
     overlay._show_cli_update_result((True, "1.7.0"))
-    assert "Antigravity CLI updated to v1.7.0" in chat_text(overlay)
+    assert "AGY CLI updated to v1.7.0" in chat_text(overlay)
 
 
 def test_the_launch_check_looks_at_all_three_clis(overlay, monkeypatch):

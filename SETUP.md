@@ -48,10 +48,10 @@ else.**
    codex login
    ```
    Verify with `codex --version` and `codex login status`. Claude mode works without it.
-4. **Antigravity CLI** — for the switch's third side, **AGY** (Google's Antigravity agent on
+4. **AGY CLI** — for the switch's third side, **AGY** (Google's AGY agent on
    your own `agy` sign-in, no API key). `setup.cmd` installs it with Google's own installer
    (so does `update.cmd` on an install that predates it, and the overlay's **Install
-   Antigravity CLI & sign in** button); by hand, in PowerShell:
+   AGY CLI & sign in** button); by hand, in PowerShell:
    ```
    irm https://antigravity.google/cli/install.ps1 | iex
    agy login

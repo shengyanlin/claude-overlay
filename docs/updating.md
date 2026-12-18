@@ -51,12 +51,12 @@ a **fork** gets the release rather than its own stale copy. It updates only a cl
 sitting on `main`: on another branch, or with uncommitted changes, it says so and stops
 instead of merging a release into work in progress.
 
-## The Claude, Codex and Antigravity CLIs update themselves
+## The Claude, Codex and AGY CLIs update themselves
 
 The overlay drives the `claude` CLI (and, in Codex mode, the `codex` CLI; in AGY mode, the
 `agy` CLI), and those update separately from the overlay — an up-to-date overlay on an old CLI
 quietly runs older models. So every launch checks all three, and one that's behind is updated
-on its own: `npm install -g …@latest` when npm installed it, `agy update` for the Antigravity
+on its own: `npm install -g …@latest` when npm installed it, `agy update` for the AGY
 CLI; a native Claude install updates itself, so it's left alone.
 The chat says what's happening. A CLI the overlay is using right now is paused for the update
 — never in the middle of a reply — and comes back on the same conversation; what you type in
@@ -88,17 +88,21 @@ you're probably signed in — it shares the CLI's login.
 
 ## Updating to AGY mode
 
-The titlebar's switch gains a third side, **AGY**: Google's Antigravity agent, on your own
+The titlebar's switch gains a third side, **AGY**: Google's AGY agent, on your own
 `agy` sign-in. **The update sets it up for you**: `update.cmd` — and the overlay's one-click
-Update — asks to install the Antigravity CLI with Google's own installer (per-user, no admin)
+Update — asks to install the AGY CLI with Google's own installer (per-user, no admin)
 and then offers `agy login`. Say no and it won't ask again on later updates. Already have
 `agy`? Nothing is installed; it only checks you're signed in.
 
 Skipped it, or it didn't finish? The overlay says so when it restarts. Click **AGY** in the
 titlebar: while the CLI is missing (or signed out) the overlay offers a one-click **Install
-Antigravity CLI & sign in** button, and AGY is clickable the moment it's done, no restart.
+AGY CLI & sign in** button, and AGY is clickable the moment it's done, no restart.
 By hand it's `irm https://antigravity.google/cli/install.ps1 | iex` in PowerShell, then
-`agy login`; re-running **`setup.cmd`** does both too. AGY mode is Windows-only for now.
+`agy login`; re-running **`setup.cmd`** does both too. On a Mac, `update.command` asks the same
+and runs `install-agy.sh`, which downloads `agy` from Google, checks its checksum and Google's
+code signature, and puts it in `~/.local/bin`; by hand it's
+`curl -fsSL https://antigravity.google/cli/install.sh | bash` in Terminal, then
+`~/.local/bin/agy login`.
 
 ## 🛠️ By hand
 

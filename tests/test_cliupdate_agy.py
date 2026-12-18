@@ -1,4 +1,4 @@
-"""cliupdate for AGY mode's CLI (`agy`, the Antigravity CLI): a native binary from Google's
+"""cliupdate for AGY mode's CLI (`agy`, the AGY CLI): a native binary from Google's
 installer, not an npm package. Its latest version is the one in Google's release manifest,
 `agy update` updates it, and none of it needs npm. Everything is patched: no real agy, no
 network."""

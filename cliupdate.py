@@ -49,7 +49,7 @@ _CACHE_PATH = Path.home() / ".claude-overlay" / "cli_update_cache.json"
 # existing callers (and their tests, which patch the module globals) are unchanged.
 _CODEX_PKG = "@openai/codex"
 _CODEX_CACHE_PATH = Path.home() / ".claude-overlay" / "codex_update_cache.json"
-# The AGY side (the Antigravity CLI, `agy`) is no npm package: Google's installer drops one
+# The AGY side (the AGY CLI, `agy`) is no npm package: Google's installer drops one
 # native binary into %LOCALAPPDATA%\agy\bin (~/.local/bin elsewhere). Its latest version is
 # the one in the release manifest that installer reads, and `agy update` updates it in
 # place. agy updates itself in the background too, but the overlay only ever runs `agy acp`,

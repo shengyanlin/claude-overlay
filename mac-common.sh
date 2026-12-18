@@ -1,5 +1,6 @@
 # Shared helpers for the macOS scripts (setup.command, update.command, Diagnose.command,
-# install-codex.sh, mac-app.sh, Start Claude Overlay.command). Sourced, never run:
+# install-codex.sh, install-agy.sh, mac-app.sh, Start Claude Overlay.command). Sourced,
+# never run:
 #     OV_REPO="<the app folder>"; . "$OV_REPO/mac-common.sh"
 #
 # The Windows scripts each carry their own copy of "find a Python that actually runs",
@@ -12,10 +13,11 @@ OV_UV="$OV_STATE/tools/uv"
 OV_UV_PYTHONS="$OV_STATE/python"
 OV_PY_VERSION="3.12"
 
-# The folders `claude`, `codex`, `node` and `npm` are usually installed into. A script
-# double-clicked in Finder gets the login shell's PATH from Terminal, but one the overlay
-# starts for itself (the Update / Set up Codex buttons) inherits the app's, so add them
-# here rather than assume. ~/.local/node is where install-codex.sh puts Node.js.
+# The folders `claude`, `codex`, `agy`, `node` and `npm` are usually installed into. A
+# script double-clicked in Finder gets the login shell's PATH from Terminal, but one the
+# overlay starts for itself (the Update / Set up buttons) inherits the app's, so add them
+# here rather than assume. ~/.local/node is where install-codex.sh puts Node.js,
+# ~/.local/bin where install-agy.sh puts agy.
 ov_path() {
   # OV_TEST_PATH: the test suite's hook - use exactly this PATH, so a test decides which
   # CLIs "exist" instead of inheriting whatever the machine running it has installed.

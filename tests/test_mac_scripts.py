@@ -1,6 +1,6 @@
-"""The macOS scripts — update.command, setup.command, install-codex.sh, mac-app.sh and the
-launcher — run for real under bash, the way test_launcher_cmd.py / test_install_codex_cmd.py run the
-Windows ones under cmd.
+"""The macOS scripts — update.command, setup.command, install-codex.sh, install-agy.sh,
+mac-app.sh and the launcher — run for real under bash, the way test_launcher_cmd.py /
+test_install_codex_cmd.py run the Windows ones under cmd.
 
 Nothing here reaches the network or the real machine: HOME is a temp folder (so the state
 files and "the Desktop" are too), the app folder's Python is a recording stand-in, and
@@ -17,8 +17,8 @@ import pytest
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS shell scripts")
 
 REPO = Path(__file__).resolve().parent.parent
-SCRIPTS = ("update.command", "setup.command", "install-codex.sh", "mac-app.sh",
-           "mac-common.sh", "Start Claude Overlay.command", "Diagnose.command",
+SCRIPTS = ("update.command", "setup.command", "install-codex.sh", "install-agy.sh",
+           "mac-app.sh", "mac-common.sh", "Start Claude Overlay.command", "Diagnose.command",
            "Create Desktop Shortcut.command")
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 
@@ -163,6 +163,7 @@ def clone(tmp_path, env):
     subprocess.run(GIT + ["add", "-A"], cwd=src, check=True)
     subprocess.run(GIT + ["commit", "-q", "-m", "1.1"], cwd=src, check=True)
     env.cli("codex")                      # installed and signed in: not what's under test
+    env.cli("agy")
     return dest
 
 
@@ -389,6 +390,137 @@ def test_npm_installs_codex_into_the_users_folder_when_its_own_is_not_searched(t
                 OV_TEST_PATH=f"{env.bin}:{node_home}/bin:/usr/bin:/bin")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Trying again into" in r.stdout and "codex CLI installed" in r.stdout
+
+
+# ── install-agy.sh ──────────────────────────────────────────────────────────────────────
+def test_agy_installed_and_signed_in_is_ready(tmp_path, env):
+    folder = _app_folder(tmp_path / "app")
+    env.cli("agy")
+    env.state.mkdir(parents=True)
+    (env.state / "agy-setup-declined").write_text("declined\n")
+    (env.state / "agy-setup-result").write_text("--from-update 3 install-failed\n")
+    r = env.run(folder / "install-agy.sh", "--from-app")
+    assert r.returncode == 0 and "agy is signed in" in r.stdout
+    assert not (env.state / "agy-setup-declined").exists()            # both markers cleared
+    assert not (env.state / "agy-setup-result").exists()
+
+
+def test_agy_installed_but_signed_out_is_2(tmp_path, env):
+    folder = _app_folder(tmp_path / "app")
+    env.cli("agy", 'case "$*" in "login --status") exit 1 ;; esac\nexit 0\n')
+    r = env.run(folder / "install-agy.sh", "--from-setup")            # nobody to ask: no login
+    assert r.returncode == 2 and "not signed in" in r.stdout
+    assert not (env.state / "agy-setup-result").exists()              # a "no" is not a failure
+
+
+def test_offline_agy_is_not_sent_to_sign_in(tmp_path, env):
+    """`agy login --status` exits 1 offline too ("could not verify saved credentials"):
+    that is no sign-out, so the button's run must not open a browser sign-in."""
+    folder = _app_folder(tmp_path / "app")
+    log = tmp_path / "agy.log"
+    env.cli("agy", f'echo "$*" >> "{log}"\n'
+                   'case "$*" in "login --status") echo "Error: could not verify saved '
+                   'credentials: Post ...: dial tcp" >&2; exit 1 ;; esac\nexit 0\n')
+    r = env.run(folder / "install-agy.sh", "--from-app")
+    assert r.returncode == 2 and "couldn't reach Google" in r.stdout
+    assert log.read_text().split("\n")[:-1] == ["login --status"]     # no `agy login`
+
+
+def test_an_update_asks_before_installing_agy_and_remembers_a_no(tmp_path, env):
+    folder = _app_folder(tmp_path / "app")
+    env.cli("curl", 'echo "curl must not run" >&2; exit 1\n')
+    r = env.run(folder / "install-agy.sh", "--from-update")           # no terminal = "no"
+    assert r.returncode == 3 and "New in this version: AGY mode" in r.stdout
+    assert "curl must not run" not in r.stderr
+    assert (env.state / "agy-setup-declined").exists()
+    again = env.run(folder / "install-agy.sh", "--from-update")
+    assert again.returncode == 3 and "you skipped it before" in again.stdout
+    assert "New in this version" not in again.stdout                  # asked once, not again
+
+
+GOOGLE_TEAM = "EQHXZ8M8AV"
+SIGNED_OUT_AGY = '#!/bin/bash\ncase "$*" in "login --status") exit 1 ;; esac\nexit 0\n'
+
+
+def _agy_download(tmp_path, env, *, tarball, sha512=None, team=GOOGLE_TEAM):
+    """Google's side, stubbed: curl serves a manifest and the download it names, and
+    codesign passes only a check for the team the "binary" was signed by. shasum, tar and
+    install are the real ones. Returns curl's log of the URLs it was asked for."""
+    import hashlib
+    import json
+    import tarfile
+    payload = tmp_path / "payload"
+    if tarball:
+        inner = tmp_path / "antigravity"
+        inner.write_text(SIGNED_OUT_AGY)
+        with tarfile.open(payload, "w:gz") as t:
+            t.add(inner, arcname="antigravity")
+    else:
+        payload.write_text(SIGNED_OUT_AGY)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({
+        "version": "9.9.9",
+        "url": "https://dl.example.invalid/agy" + (".tar.gz" if tarball else ""),
+        "sha512": sha512 or hashlib.sha512(payload.read_bytes()).hexdigest()}))
+    log = tmp_path / "curl.log"
+    env.cli("curl", 'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; '
+                    'http*) url="$1" ;; esac; shift; done\n'
+                    f'echo "$url" >> "{log}"\n'
+                    f'case "$url" in */manifests/*) cp "{manifest}" "$out" ;; '
+                    f'*) cp "{payload}" "$out" ;; esac\n')
+    env.cli("codesign", 'case "$*" in *"--verify --strict -R =anchor apple generic and '
+                        f'certificate leaf[subject.OU] = \\"{team}\\""*) exit 0 ;; esac\n'
+                        'echo "test-requirement not satisfied" >&2; exit 3\n')
+    return log
+
+
+def test_agy_is_downloaded_checked_and_installed_in_local_bin(tmp_path, env):
+    folder = _app_folder(tmp_path / "app")
+    log = _agy_download(tmp_path, env, tarball=True)
+    agy = env.home / ".local" / "bin" / "agy"
+    r = env.run(folder / "install-agy.sh", "--from-setup", OV_PYTHON=sys.executable,
+                OV_TEST_PATH=f"{env.bin}:{agy.parent}:/usr/bin:/bin")
+    assert r.returncode == 2, r.stdout + r.stderr                     # installed, not signed in
+    assert "agy CLI installed" in r.stdout and "Downloading agy 9.9.9" in r.stdout
+    assert agy.read_text() == SIGNED_OUT_AGY and os.access(agy, os.X_OK)
+    urls = log.read_text().split()
+    assert "/manifests/darwin_" in urls[0] and urls[1] == "https://dl.example.invalid/agy.tar.gz"
+    assert not (env.state / "agy-setup-result").exists()
+
+
+def test_a_download_that_fails_its_checksum_is_not_installed(tmp_path, env):
+    folder = _app_folder(tmp_path / "app")
+    _agy_download(tmp_path, env, tarball=False, sha512="0" * 128)    # no Python: sed reads it
+    r = env.run(folder / "install-agy.sh", "--from-setup")
+    assert r.returncode == 3 and "doesn't match the manifest's checksum" in r.stdout
+    assert not (env.home / ".local" / "bin" / "agy").exists()
+    assert (env.state / "agy-setup-result").read_text().split() == \
+        ["--from-setup", "3", "install-failed"]
+
+
+def test_a_manifest_url_that_isnt_https_is_never_fetched(tmp_path, env):
+    """A url curl would read as an option (-K reads a config file) or a plain http one."""
+    import json
+    folder = _app_folder(tmp_path / "app")
+    log = _agy_download(tmp_path, env, tarball=False)
+    manifest = tmp_path / "manifest.json"
+    for url in ("-K/etc/passwd", "http://dl.example.invalid/agy"):
+        m = json.loads(manifest.read_text())
+        manifest.write_text(json.dumps(dict(m, url=url)))
+        r = env.run(folder / "install-agy.sh", "--from-setup")
+        assert r.returncode == 3 and "isn't https" in r.stdout
+        assert url not in log.read_text()
+    assert not (env.home / ".local" / "bin" / "agy").exists()
+
+
+def test_a_download_signed_by_anyone_but_google_is_not_installed(tmp_path, env):
+    folder = _app_folder(tmp_path / "app")
+    _agy_download(tmp_path, env, tarball=False, team="ABCDE12345")
+    r = env.run(folder / "install-agy.sh", "--from-setup")
+    assert r.returncode == 3 and "isn't signed by Google" in r.stdout
+    assert not (env.home / ".local" / "bin" / "agy").exists()
+    assert (env.state / "agy-setup-result").read_text().split() == \
+        ["--from-setup", "3", "install-failed"]
 
 
 # ── mac-app.sh and the launchers ────────────────────────────────────────────────────────
@@ -747,6 +879,7 @@ def _ready_for_setup(folder, env):
     _fake_python(folder)
     env.cli("claude")
     env.cli("codex")
+    env.cli("agy")
 
 
 def test_setup_builds_the_launcher_and_points_at_it(tmp_path, env):

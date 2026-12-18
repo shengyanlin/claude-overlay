@@ -167,7 +167,7 @@ def test_read_only_asks_with_a_card_and_accept_picks_allow(harness):
     card = harness.wait("approval")
     assert card["rid"] == "1" and card["kind"] == "command"
     assert card["command"] == "Remove-Item build" and card["reason"] == "Delete the build folder"
-    assert card["can_session"] is True
+    assert card["can_session"] is False     # agy's "always" is a permanent rule: never offered
     harness.w.respond_approval("1", "accept")
     harness.wait("turn_done")
     resp = next(r for r in harness.responses() if r.get("id") == "1")
@@ -175,7 +175,9 @@ def test_read_only_asks_with_a_card_and_accept_picks_allow(harness):
     assert "".join(p for k, p in harness.seen if k == "delta") == "done"
 
 
-@pytest.mark.parametrize("decision,option", [("session", "always"), ("decline", "deny")])
+# "session" (not offered) can only ever give a one-time allow: agy's "always" would save a
+# permanent rule to its settings, one that outranks Read-only from then on.
+@pytest.mark.parametrize("decision,option", [("session", "allow"), ("decline", "deny")])
 def test_approval_vocabulary(harness, decision, option):
     harness.start(permission_mode="default")
     harness.w.ask("ASK")
@@ -601,3 +603,76 @@ def test_tool_lines_use_the_claude_side_names():
     assert aw._tool_line({"kind": "fetch", "rawInput": {"Url": "https://e.x"}}) == \
         ("WebFetch", {"url": "https://e.x"})
     assert aw._tool_line({"kind": "think", "title": "Planning"}) == ("Planning", {})
+
+
+def test_read_only_warns_about_agys_own_allow_rules(harness, tmp_path, monkeypatch):
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"permissions": {"allow": ["command(git)",
+                                                              "read_file(/var/log)"]}}))
+    monkeypatch.setattr(aw, "_AGY_SETTINGS", settings)
+    harness.start(permission_mode="plan")
+    line = harness.event("system", pred=lambda t: "allow rules" in t)
+    assert "command(git)" in line and "read_file" not in line and "Read-only can't" in line
+
+
+def test_a_session_nothing_was_sent_in_is_closed_and_deleted_when_replaced(harness):
+    """agy writes every session/new to disk; the one opened at launch or by Clear and never
+    used must not be left behind — and a used one must never be deleted."""
+    harness.start()
+    empty = harness.event("session")
+    harness.w.reset()                                     # nothing sent: closed + dropped
+    harness.wait("reset_done")
+    used = harness.wait("session")
+    harness.wait_for(lambda: ["conversations", "clean", "--yes", empty]
+                     in harness.cli_runs("conversations"), 30)
+    assert {"sessionId": empty} in harness.requests("session/close")   # let go of it first
+    harness.w.ask("hi")
+    harness.wait("turn_done")
+    harness.w.reset()                                     # something sent: closed, kept
+    harness.wait("reset_done")
+    last = harness.wait("session")
+    harness.wait_for(lambda: {"sessionId": used} in harness.requests("session/close"), 30)
+    harness.w.shutdown()                                  # unused at close: dropped
+    harness.w.join(10)
+    harness.wait_for(lambda: ["conversations", "clean", "--yes", last]
+                     in harness.cli_runs("conversations"), 30)
+    assert ["conversations", "clean", "--yes", used] not in harness.cli_runs("conversations")
+
+
+def test_offline_is_not_signed_out(harness):
+    harness.auth_file.write_text("offline")
+    harness.start()
+    harness.wait_for(lambda: harness.cli_runs("login"), 30)
+    end = time.monotonic() + 2                            # let its answer be handled
+    while time.monotonic() < end:
+        try:
+            harness.seen.append(harness.q.get(timeout=0.1))
+        except queue.Empty:
+            pass
+    assert ("agy_auth", {"ok": False}) not in harness.seen
+
+
+def test_the_allow_rule_warning_comes_on_every_entry_into_read_only(harness, tmp_path, monkeypatch):
+    """Full access "default" and Read-only are the same agy mode: entering Read-only from it
+    must still warn."""
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"permissions": {"allow": ["command(git)"]}}))
+    monkeypatch.setattr(aw, "_AGY_SETTINGS", settings)
+    harness.start(permission_mode="default")
+    harness.w.set_permission_mode("plan")
+    assert harness.wait("permission_mode") == "plan"
+    assert "command(git)" in harness.wait("system", pred=lambda t: "allow rules" in t)
+
+
+def test_a_resumed_conversation_is_never_deleted_as_unused(harness):
+    harness.start()
+    first = harness.event("session")
+    harness.w.resume("s-old")                             # nothing sent in it here
+    harness.wait("resumed")
+    harness.w.reset()
+    harness.wait("reset_done")
+    harness.wait("session")
+    harness.wait_for(lambda: {"sessionId": "s-old"} in harness.requests("session/close"), 30)
+    harness.wait_for(lambda: ["conversations", "clean", "--yes", first]   # the empty one
+                     in harness.cli_runs("conversations"), 30)            # the resume replaced
+    assert ["conversations", "clean", "--yes", "s-old"] not in harness.cli_runs("conversations")

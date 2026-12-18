@@ -35,7 +35,7 @@ It drives **your own** `claude` CLI login, so it uses your existing Claude subsc
 - 🪟 **Stays out of your way.** Frameless and always on top; collapses to a small orb, and
   shows a ✓ on it when a reply finishes.
 - 🔀 **Claude, Codex or AGY.** One switch in the title bar puts OpenAI's Codex or Google's
-  Antigravity (AGY) behind the same window, on your own `codex` or `agy` login.
+  AGY behind the same window, on your own `codex` or `agy` login.
 - 🖼️ **Images and files.** Paste an image, or attach a PDF, Word or PowerPoint file.
 - 🔁 **Conversations survive restarts.** Reopen it and resume where you left off.
 - 🏷️ **Run several at once.** Name each overlay for the task it's on.
@@ -50,8 +50,7 @@ More examples: **[what a floating overlay is good for](docs/use-cases.md)**.
 ## Install
 
 You need a Claude subscription. The setup script installs everything else it finds
-missing: Python, the `claude` CLI, and (optionally) the `codex` CLI and Google's `agy` CLI
-(`agy` on Windows for now).
+missing: Python, the `claude` CLI, and (optionally) the `codex` CLI and Google's `agy` CLI.
 
 **1. Get the folder**
 
