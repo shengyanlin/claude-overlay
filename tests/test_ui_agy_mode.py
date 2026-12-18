@@ -259,7 +259,8 @@ def test_missing_agy_without_the_script_explains_by_hand(overlay, monkeypatch):
     overlay._lock_told = 0.0
     assert overlay.switch_provider("agy") is False
     text = chat_text(overlay)
-    assert "Antigravity CLI (`agy`)" in text and "irm https://antigravity.google" in text
+    how = "curl -fsSL https://antigravity.google" if co.IS_MAC else "irm https://antigravity.google"
+    assert "Antigravity CLI (`agy`)" in text and how in text      # each system's own installer
 
 
 def test_agy_setup_button_runs_the_script_and_reports(overlay, monkeypatch):
