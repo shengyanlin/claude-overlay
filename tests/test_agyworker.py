@@ -640,10 +640,13 @@ def test_a_session_nothing_was_sent_in_is_closed_and_deleted_when_replaced(harne
 
 
 def test_offline_is_not_signed_out(harness):
-    harness.auth_file.write_text("offline")
     harness.start()
-    harness.wait_for(lambda: harness.cli_runs("login"), 30)
-    end = time.monotonic() + 2                            # let its answer be handled
+    assert harness.event("agy_auth") == {"ok": True}
+    harness.auth_file.write_text("offline")       # `login --status` now exits 1, "could not verify"
+    runs = len(harness.cli_runs("login"))
+    harness.w.recheck_auth()
+    harness.wait_for(lambda: len(harness.cli_runs("login")) > runs, 30)
+    end = time.monotonic() + 2                     # let its answer be handled
     while time.monotonic() < end:
         try:
             harness.seen.append(harness.q.get(timeout=0.1))
