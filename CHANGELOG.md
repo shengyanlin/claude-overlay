@@ -5,6 +5,11 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.32.1] - 2026-12-20
+
+Updating the Claude CLI from the overlay now sticks when Claude Code came from its own
+installer. (#24)
+
 ### Fixed
 - **A Claude CLI update no longer comes back after the restart.** When Claude Code came from
   its own installer (`~/.local/bin/claude`), the Update button ran npm, which added a second,
