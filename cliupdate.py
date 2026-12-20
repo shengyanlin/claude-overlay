@@ -537,30 +537,48 @@ def run_update(cli="claude"):
 
     Returns (True, new_version) on success — after which the cache is refreshed to not-behind
     so the notice won't re-fire — or (False, short_reason) on failure. Never raises; the caller
-    can always fall back to running the npm command by hand. cli="agy" runs `agy update`
-    instead (see _run_agy_update)."""
+    can always fall back to updating by hand. cli="agy" runs `agy update` instead (see
+    _run_agy_update).
+
+    A Claude CLI npm didn't install (the native installer's ~/.local/bin/claude, say) runs
+    its own `claude update`: npm would add a second copy beside it that never runs, and the
+    notice would be back at the next launch. Either way, an update that leaves the CLI that
+    runs older than the latest version this module last saw is a failure, not a success."""
     if cli == "agy":
         return _run_agy_update()
     if _find_npm() is None:
         return (False, "npm not found on PATH")
     pkg, cache, installed, _latest = _spec(cli)
-    args = ["npm", "install", "-g", pkg + "@latest"]
     prefix = npm_prefix(cli)
-    # Replace the copy that runs (see npm_prefix). As npm_config_prefix — npm's own name for
-    # the same setting, above any .npmrc — not --prefix: cmd.exe never parses an environment
-    # value, so a folder with &, ( or a literal %NAME% in it reaches npm exactly as it is.
-    res = _run(args, _INSTALL_TIMEOUT,
-               **({"env_extra": {"npm_config_prefix": prefix}} if prefix else {}))
+    if cli == "claude" and prefix is None:
+        args, extra = ["claude", "update"], {}
+    else:
+        args = ["npm", "install", "-g", pkg + "@latest"]
+        # Replace the copy that runs (see npm_prefix). As npm_config_prefix — npm's own name
+        # for the same setting, above any .npmrc — not --prefix: cmd.exe never parses an
+        # environment value, so a folder with &, ( or a literal %NAME% reaches npm as it is.
+        extra = {"env_extra": {"npm_config_prefix": prefix}} if prefix else {}
+    res = _run(args, _INSTALL_TIMEOUT, **extra)
     if not res:
-        return (False, "couldn't launch npm")
+        return (False, f"couldn't launch {args[0]}")
     rc, out, err = res
     if rc != 0:
-        reason = _failure_reason(rc, out, err)
+        # `claude update` prints its progress on stdout: its error is on stderr
+        reason = _failure_reason(rc, "" if args[0] == "claude" and err.strip() else out, err)
+        if args[0] == "claude":
+            reason = (reason.replace("npm exited", "claude update exited")
+                      .replace("the global npm folder", "the Claude CLI's folder"))
         if cli == "codex":
             reason = reason.replace("a running Claude process", "a running Codex process "
                                     "(the Codex app, or a terminal running codex)")
         return (False, reason)
-    new = installed() or "latest"
+    new = installed()
+    last = (_load_cache(cache) or {}).get("result")
+    known = last.get("latest") if isinstance(last, dict) else None
+    if new and isinstance(known, str) and _parse_ver(new) < _parse_ver(known):
+        return (False, f"the update finished, but the {cli} that runs still reports v{new} "
+                       f"(latest is v{known})")
+    new = new or "latest"
     _save_cache({"installed": new, "latest": new, "behind": False}, cache)
     return (True, new)
 

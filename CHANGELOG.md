@@ -5,6 +5,13 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **A Claude CLI update no longer comes back after the restart.** When Claude Code came from
+  its own installer (`~/.local/bin/claude`), the Update button ran npm, which added a second,
+  newer copy that never runs, and still said the update had worked. The overlay now runs
+  `claude update` for such an install. An update that leaves the CLI that runs on the old
+  version is reported as failed instead of as done.
+
 ## [1.32.0] - 2026-12-18
 
 On Windows and macOS the overlay gains a third agent: Google's AGY, on your own `agy` sign-in.
