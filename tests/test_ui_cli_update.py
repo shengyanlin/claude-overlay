@@ -63,7 +63,7 @@ def test_failure_result_reports_manual_command(overlay):
     overlay._cli_update_btn_ref = btn
     overlay._handle("cli_update_result", (False, "npm error EACCES"))
     txt = chat_text(overlay)
-    assert "npm install -g @anthropic-ai/claude-code@latest" in txt
+    assert "claude update" in txt
     assert "npm error EACCES" in txt
     assert btn._ustate == "error"
 
@@ -75,7 +75,7 @@ def test_bad_payload_never_raises(overlay):
     assert overlay._cli_update_shown is False
     # a malformed result payload degrades to a failure line, no exception
     overlay._handle("cli_update_result", None)
-    assert "npm install -g @anthropic-ai/claude-code@latest" in chat_text(overlay)
+    assert "claude update" in chat_text(overlay)
 
 
 # ── click "✓ Updated" to restart the overlay ────────────────────────────────────────

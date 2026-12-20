@@ -5855,8 +5855,9 @@ class Overlay:
         return c
 
     def _cli_update_btn(self, latest, cli="claude"):
-        """The 'your CLI is behind' button: runs `npm install -g @anthropic-ai/claude-code@latest`
-        (cliupdate.run_update) off the UI thread, then offers a restart so the newest models load.
+        """The 'your CLI is behind' button: runs `npm install -g @anthropic-ai/claude-code@latest`,
+        or `claude update` for a CLI npm didn't install (cliupdate.run_update), off the UI
+        thread, then offers a restart so the newest models load.
         Imported inside the worker so a broken/absent cliupdate can't cost us the button.
 
         A click claims the one CLI update that may run at a time (_begin_cli_update, on this
@@ -5928,7 +5929,7 @@ class Overlay:
                          "overlay now and load the newest models (or restart it yourself later).")
         else:
             self.add_err(f"CLI update didn't complete — {msg}. You can also update from a terminal: "
-                         " npm install -g @anthropic-ai/claude-code@latest")
+                         " claude update")
         self._cli_auto_next()                    # an automatic one may be waiting its turn
 
     # ── one CLI update at a time: the claim, the pause, the release ──────────────────────

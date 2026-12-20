@@ -326,6 +326,34 @@ def test_the_update_goes_into_the_folder_that_runs(monkeypatch, tmp_path):
                          {"npm_config_prefix": r"D:\%USERNAME% & co\npm"})
 
 
+def test_a_claude_npm_did_not_install_updates_itself(monkeypatch, tmp_path):
+    """The native ~/.local/bin/claude: npm would add a second copy that never runs (a field
+    report: "updated", restart, and the notice was back), so it runs `claude update`."""
+    calls = []
+    monkeypatch.setattr(cu, "_find_npm", lambda: "npm")
+    monkeypatch.setattr(cu, "_run", lambda args, timeout: (calls.append(args), (0, "", ""))[1])
+    monkeypatch.setattr(cu, "installed_version", lambda: "2.1.353")
+    monkeypatch.setattr(cu, "_CACHE_PATH", tmp_path / "c.json")
+    assert cu.run_update() == (True, "2.1.353")
+    assert calls == [["claude", "update"]]
+
+
+@pytest.mark.parametrize("prefix", [None, "/usr/local"])      # claude update, then npm
+def test_an_update_that_leaves_the_running_cli_behind_is_a_failure(monkeypatch, tmp_path,
+                                                                   prefix):
+    monkeypatch.setattr(cu, "npm_prefix", lambda cli="claude": prefix)
+    cache = tmp_path / "c.json"
+    cache.write_text(json.dumps({"ts": time.time(), "result": {
+        "installed": "2.1.328", "latest": "2.1.353", "behind": True}}), "utf-8")
+    monkeypatch.setattr(cu, "_CACHE_PATH", cache)
+    monkeypatch.setattr(cu, "_find_npm", lambda: "npm")
+    monkeypatch.setattr(cu, "_run", lambda args, timeout, env_extra=None: (0, "", ""))
+    monkeypatch.setattr(cu, "installed_version", lambda: "2.1.328")
+    ok, reason = cu.run_update()
+    assert ok is False and "v2.1.328" in reason and "v2.1.353" in reason
+    assert cu.check_update()["behind"] is True        # the cache still says behind
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe")
 def test_a_folder_in_the_environment_reaches_the_child_exactly(monkeypatch):
     """cmd expands %NAME% even inside quotes; it never touches the environment it hands on."""
