@@ -5,6 +5,11 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.33.0] - 2026-12-21
+
+The collapsed icon is now the live agent's: Clawd for Claude, the Codex and AGY logos in
+those modes, animated the same way. On a Retina Mac it is sharp. (#25)
+
 ### Changed
 - **The icon follows the agent.** Switch to Codex or AGY and the collapsed icon becomes that
   agent's logo, with the same white sticker outline as Clawd; the macOS Dock tile and the

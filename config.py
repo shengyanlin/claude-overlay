@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-__version__ = "1.32.1"
+__version__ = "1.33.0"
 
 IS_MAC = sys.platform == "darwin"
 
