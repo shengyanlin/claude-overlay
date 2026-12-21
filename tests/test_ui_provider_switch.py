@@ -131,24 +131,26 @@ def test_collapsed_orb_keeps_claudes_colours_behind_the_icon(overlay):
 
 @pytest.mark.parametrize("agent", ["codex", "agy"])
 def test_the_icon_follows_the_agent(overlay, agent, monkeypatch):
-    """Collapsed orb, pet frames and the taskbar / Dock icon are the live agent's; back on
-    Claude they are Clawd's again."""
+    """Collapsed orb, pet frames and the window (Alt-Tab) / Dock icon are the live agent's;
+    back on Claude they are Clawd's again. The Windows taskbar button is Clawd throughout."""
     import orbpet as op
     stamped = []                    # what each platform call was handed: (call, icon)
+    taskbar = []
     if co.IS_MAC:
         monkeypatch.setattr(co, "set_dock_icon", lambda p: stamped.append(("dock", Path(p).stem)))
         calls = {"dock"}
     else:
         monkeypatch.setattr(co, "set_window_icon",
                             lambda hwnd, icon=None: stamped.append(("window", Path(icon).stem)))
-        monkeypatch.setattr(co, "set_window_app_id",
-                            lambda hwnd, icon=None, **k: stamped.append(("app_id", Path(icon).stem)))
-        calls = {"window", "app_id"}
+        monkeypatch.setattr(co, "set_window_app_id",        # the taskbar button: never a logo
+                            lambda hwnd, icon=co.APP_ICON, **k: taskbar.append(Path(icon).stem))
+        calls = {"window"}
     overlay._pet_frames = op.render_all(overlay.orb_size)             # Clawd's, already drawn
     assert overlay._orb_kind() == "claude" and overlay._app_icon() == co.APP_ICON
     overlay.switch_provider(agent)
     assert overlay._orb_kind() == agent
     assert set(stamped) == {(c, f"orb_{agent}") for c in calls}
+    assert set(taskbar) <= {Path(co.APP_ICON).stem} and (co.IS_MAC or taskbar)
     for ext in (".ico", ".png"):
         assert (Path(co.__file__).parent / f"orb_{agent}{ext}").exists()
     assert not overlay._pet_frames                                    # Clawd's frames are gone
@@ -163,6 +165,7 @@ def test_the_icon_follows_the_agent(overlay, agent, monkeypatch):
     overlay.switch_provider("claude", force=True)                     # while collapsed
     assert overlay._orb_kind() == "claude"
     assert set(stamped) == {(c, Path(co.APP_ICON).stem) for c in calls}
+    assert set(taskbar) <= {Path(co.APP_ICON).stem}
     assert overlay._orb_mask.tobytes() != rest.split()[3].tobytes()
     assert overlay._orb_photo is overlay._orb_imgs[("claude", overlay.orb_size, False)]   # on show
     overlay.toggle_collapse()

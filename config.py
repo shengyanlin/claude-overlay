@@ -308,7 +308,8 @@ TASKBAR_BUTTON = True            # show a real, clickable Windows taskbar button
 APP_ICON = "claude_overlay_2.ico"  # window + taskbar icon (Clawd). Path is relative to this
                                  # script (or absolute). "" → no custom icon (Tk default).
                                  # Under Codex or AGY the stock setup shows that agent's logo
-                                 # here and on the collapsed orb (orb_codex / orb_agy); change
+                                 # on the window (Alt-Tab), the Dock tile and the collapsed orb
+                                 # (orb_codex / orb_agy); the taskbar button stays this. Change
                                  # ORB_IMAGE or ORB_FLOAT and every agent shows what you set.
 APP_ID = "shengyanlin.claude-overlay"  # explicit Windows AppUserModelID. Without it a pythonw
                                  # app shows pythonw's icon in the taskbar and groups with other

@@ -1016,7 +1016,7 @@ class Overlay:
             self.s = 1.0                       # Tk works in points there; the OS scales
         else:
             self.root.overrideredirect(True)   # (macOS: after the geometry, below)
-        self._apply_app_icon()                 # the agent's icon for the taskbar button / alt-tab
+        self._apply_app_icon()                 # the agent's icon for Alt-Tab / the Dock tile
         try:
             if IS_MAC and "nsimage" in self.root.tk.call("image", "types"):   # Tk 9
                 self._orb_px = 2
@@ -2220,8 +2220,8 @@ class Overlay:
         return _user32.GetAncestor(self.root.winfo_id(), 2) or self.root.winfo_id()
 
     def _apply_app_icon(self):
-        """Give the window (hence the taskbar button + alt-tab, or the Dock tile) the live
-        agent's icon: Clawd, or the Codex / AGY logo."""
+        """Give the window (hence Alt-Tab, or the Dock tile) the live agent's icon: Clawd, or
+        the Codex / AGY logo. The Windows taskbar button stays Clawd (_set_taskbar_button)."""
         icon = self._app_icon()
         if not icon:
             return
@@ -2259,13 +2259,15 @@ class Overlay:
             # NO Start Menu shortcut (a locked-down box where the shortcut builder is blocked).
             # Re-stamped on EVERY call: toggling overrideredirect / a withdraw→deiconify recreates
             # the top-level HWND, so it must be re-applied to whatever handle is current.
-            set_window_app_id(hwnd, script_path=os.path.abspath(__file__), icon=self._app_icon())
+            # The relaunch icon stays Clawd under every agent: the taskbar reads it once, when
+            # the button is made, and takes a shortcut's or pin's icon over it anyway.
+            set_window_app_id(hwnd, script_path=os.path.abspath(__file__))
             style = _user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
             new = (style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
             if new != style:
                 _user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new)
-            # Belt-and-suspenders for the RUNNING button: stamp the agent's icon straight onto the
-            # window (WM_SETICON) so it's right even when no shortcut / relaunch icon resolves.
+            # The window's own icon (WM_SETICON) is the live agent's: Alt-Tab shows it, and so
+            # does the button when no shortcut / relaunch icon resolves.
             set_window_icon(hwnd, self._app_icon())
         except Exception:
             pass
@@ -3166,7 +3168,7 @@ class Overlay:
             else "claude"
 
     def _app_icon(self):
-        """The window / taskbar / Dock icon, as an .ico name: the live agent's, same rule."""
+        """The window (Alt-Tab) / Dock icon, as an .ico name: the live agent's, same rule."""
         if APP_ICON and self._orb_kind() != "claude":
             return str(Path(orbpet.SPRITES[self.provider]).with_suffix(".ico"))
         return APP_ICON
