@@ -349,6 +349,7 @@ def _set_window_region(rgn):
     bounds = view.bounds()
     mask = Quartz.CAShapeLayer.layer()
     mask.setFrame_(bounds)
+    mask.setContentsScale_(w.backingScaleFactor())   # else a Retina outline is drawn at 1x
     mask.setPath_(_region_path(rgn, bounds.size.height))
     # No implicit animation: the collapsed pet swaps its outline several times a second,
     # and a cross-fade between two silhouettes would smear every frame.
@@ -523,6 +524,16 @@ def set_app_user_model_id():
         img = _icon_image()
         if img is not None:
             app.setApplicationIconImage_(img)
+    except Exception:
+        pass
+
+
+def set_dock_icon(path):
+    """Show the PNG at `path` on the Dock tile: the icon follows the live agent. Never raises."""
+    try:
+        img = AppKit.NSImage.alloc().initWithContentsOfFile_(path)
+        if img is not None:
+            _nsapp().setApplicationIconImage_(img)
     except Exception:
         pass
 

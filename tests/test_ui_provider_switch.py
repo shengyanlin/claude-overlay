@@ -1,10 +1,12 @@
 """The titlebar's Claude ⇄ Codex switch: a live swap of agent AND look, with no relaunch.
 
 What has to hold: the palettes can be mapped onto each other role for role; after a switch
-no widget still wears the other agent's colours (except the collapsed orb, which keeps the
-Clawd look on purpose); the old worker can't write into the new conversation; and the
+no widget still wears the other agent's colours (except the collapsed orb's canvas, which
+keeps Claude's on purpose, under the live agent's icon); the old worker can't write into the new conversation; and the
 Codex-only pieces (model list, ⚡ levels, allowance, approval cards) are wired up."""
+import time
 import tkinter as tk
+from pathlib import Path
 
 import pytest
 
@@ -120,11 +122,76 @@ def test_the_old_worker_cannot_write_into_the_new_conversation(overlay):
     assert "FROM-CODEX" in chat_text(overlay)
 
 
-def test_collapsed_orb_keeps_the_clawd_look(overlay):
+def test_collapsed_orb_keeps_claudes_colours_behind_the_icon(overlay):
     before = (overlay.orb.cget("bg"), overlay.orb_name.cget("bg"))
     overlay.switch_provider("codex")
     assert (overlay.orb.cget("bg"), overlay.orb_name.cget("bg")) == before
     assert before[0] == co.THEMES[co.THEME]["bg"]
+
+
+@pytest.mark.parametrize("agent", ["codex", "agy"])
+def test_the_icon_follows_the_agent(overlay, agent, monkeypatch):
+    """Collapsed orb, pet frames and the window (Alt-Tab) / Dock icon are the live agent's;
+    back on Claude they are Clawd's again. The Windows taskbar button is Clawd throughout."""
+    import orbpet as op
+    stamped = []                    # what each platform call was handed: (call, icon)
+    taskbar = []
+    if co.IS_MAC:
+        monkeypatch.setattr(co, "set_dock_icon", lambda p: stamped.append(("dock", Path(p).stem)))
+        calls = {"dock"}
+    else:
+        monkeypatch.setattr(co, "set_window_icon",
+                            lambda hwnd, icon=None: stamped.append(("window", Path(icon).stem)))
+        monkeypatch.setattr(co, "set_window_app_id",        # the taskbar button: never a logo
+                            lambda hwnd, icon=co.APP_ICON, **k: taskbar.append(Path(icon).stem))
+        calls = {"window"}
+    overlay._pet_frames = op.render_all(overlay.orb_size)             # Clawd's, already drawn
+    assert overlay._orb_kind() == "claude" and overlay._app_icon() == co.APP_ICON
+    overlay.switch_provider(agent)
+    assert overlay._orb_kind() == agent
+    assert set(stamped) == {(c, f"orb_{agent}") for c in calls}
+    assert set(taskbar) <= {Path(co.APP_ICON).stem} and (co.IS_MAC or taskbar)
+    for ext in (".ico", ".png"):
+        assert (Path(co.__file__).parent / f"orb_{agent}{ext}").exists()
+    assert not overlay._pet_frames                                    # Clawd's frames are gone
+    rest = op.render_all(overlay.orb_size * overlay._orb_px, co.ORB_IMAGE_MARGIN, [op.REST],
+                         agent)[op.REST]
+    # the outline for the next collapse is the logo's already, whichever path draws the orb
+    assert overlay._orb_mask.tobytes() == rest.split()[3].tobytes()
+    overlay.orb_pet = False                                           # the still icon
+    overlay.toggle_collapse()
+    assert overlay._orb_mask.tobytes() == rest.split()[3].tobytes()   # the logo, where its pet rests
+    del stamped[:]
+    overlay.switch_provider("claude", force=True)                     # while collapsed
+    assert overlay._orb_kind() == "claude"
+    assert set(stamped) == {(c, Path(co.APP_ICON).stem) for c in calls}
+    assert set(taskbar) <= {Path(co.APP_ICON).stem}
+    assert overlay._orb_mask.tobytes() != rest.split()[3].tobytes()
+    assert overlay._orb_photo is overlay._orb_imgs[("claude", overlay.orb_size, False)]   # on show
+    overlay.toggle_collapse()
+
+
+def test_a_render_that_finishes_after_a_switch_is_dropped(overlay, monkeypatch):
+    """Clawd's frames, still being drawn when the agent changes, must not land on Codex."""
+    import threading
+    import orbpet as op
+    go, real = threading.Event(), op.render_all
+    monkeypatch.setattr(op, "render_all", lambda *a, **k: (go.wait(10), real(*a, **k))[1]
+                        if threading.current_thread().name == "orb-pet-render" else real(*a, **k))
+    overlay._pet_frames = None
+    overlay._pet_prepare()                                            # Clawd's, held at the gate
+    overlay.switch_provider("codex")
+    go.set()
+    deadline = time.time() + 10
+    while overlay._pet_rendering and time.time() < deadline:
+        time.sleep(0.01)
+    assert overlay._pet_frames is None and not overlay._pet_rendering
+
+
+def test_custom_orb_artwork_is_shown_for_every_agent(overlay, monkeypatch):
+    monkeypatch.setattr(co, "ORB_FLOAT", False)
+    overlay.switch_provider("codex")
+    assert overlay._orb_kind() == "claude" and overlay._app_icon() == co.APP_ICON
 
 
 def test_switch_segment_click(overlay):

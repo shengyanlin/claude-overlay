@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """The collapsed orb as a small desktop pet: Clawd blinks, glances around, waves, shuffles
-while a reply is running and cheers when it lands.
+while a reply is running and cheers when it lands. Under Codex or AGY the orb is that
+product's logo, and the same moves are played on it as a whole (see SPRITES).
 
 Two halves, neither of which touches Tk:
 
@@ -23,6 +24,7 @@ relies on each part of it:
 import math
 import random
 from collections import deque, namedtuple
+from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
 
@@ -59,9 +61,12 @@ HOP_STEP = 22                             # art px per hop step
 SQUASH = 0.94                             # body height while breathing out
 
 
-def silhouette_key(pose):
+def silhouette_key(pose, kind="claude"):
     """Poses that differ only in the eyes share one outline, so the host can skip the window
-    region work (the only part of a tick that is not a plain image swap) between them."""
+    region work (the only part of a tick that is not a plain image swap) between them.
+    A logo moves as one piece (see fit_sprite), so there only the blink keeps the outline."""
+    if kind in SPRITES:
+        return pose._replace(eyes="open") if pose.eyes == "closed" else pose
     return (pose.arm_l, pose.arm_r, pose.legs, pose.hop, pose.squash)
 
 
@@ -159,11 +164,66 @@ def fit(art, pose, size, margin=0.04):
     return out
 
 
-def render_all(size, margin=0.04, poses=None):
+# ── the other agents: their own mark as a sticker, moved as one piece ───────────────────
+# Codex and AGY show their product's logo rather than a creature, so there is nothing to
+# redraw limb by limb. The same poses are read as whole-body moves instead: a glance or a
+# raised arm leans, both arms up stretches, a step rocks, wide eyes puff up, and shut eyes
+# swap in the "_shut" artwork (Codex's cursor blinks off; AGY's arch dims).
+SPRITES = {"codex": "orb_codex.png", "agy": "orb_agy.png"}    # kind → artwork beside this file
+SPRITE_FRAC = 0.82                        # the logo's long side, as a share of the orb box
+TILT_LOOK, TILT_ARM, TILT_STEP = 7, 8, 4  # degrees
+GROW = 1.06                               # both arms up stretches by this; wide eyes puff by it
+
+
+def load_sprite(kind, shut=False):
+    """A SPRITES kind's artwork (or its blink frame), as RGBA."""
+    p = Path(__file__).with_name(SPRITES[kind])
+    return Image.open(p.with_name(p.stem + "_shut.png") if shut else p).convert("RGBA")
+
+
+def fit_sprite(art, shut, pose, size, margin=0.04):
+    """One pose of a logo sticker in a size x size box. It stands on a line near the bottom
+    edge, not centred like Clawd: a square logo has no spare height, so the room for the
+    stretch and the hops is all kept above it."""
+    k = size * SPRITE_FRAC / max(art.size)
+    w, h = art.width * k, art.height * k
+    feet = size - max(1, round(size * 0.02))
+    if pose.arm_l and pose.arm_r:
+        w, h = w / GROW ** 0.5, h * GROW
+    if pose.eyes == "wide":
+        w, h = w * GROW, h * GROW
+    if pose.squash:
+        h *= SQUASH
+    w, h = max(1, round(w)), max(1, round(h))
+    im = (shut if pose.eyes == "closed" else art).resize((w, h), Image.LANCZOS)
+    tilt = TILT_ARM * (pose.arm_l - pose.arm_r) - TILT_LOOK * pose.look
+    if any(pose.legs):
+        tilt += TILT_STEP if pose.legs[0] else -TILT_STEP
+    if tilt:                                       # leaning, it still rests on the line
+        im = im.rotate(tilt, Image.BICUBIC, expand=True)
+        im = im.crop(im.getchannel("A").getbbox())
+    step = HOP_STEP * size * (1.0 - max(0.0, min(0.4, margin))) / ART_W
+    y = feet - im.height - round(step * (pose.hop + (pose.eyes == "up")))
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.alpha_composite(im, (max(0, (size - im.width) // 2), max(0, y)))
+    return out
+
+
+def render_all(size, margin=0.04, poses=None, kind="claude"):
     """Every pose the brain can ask for, at one orb size: {pose: RGBA image}. Meant for a
-    background thread: it is pure Pillow, and is the only place frames are ever drawn."""
+    background thread: it is pure Pillow, and is the only place frames are ever drawn.
+    `kind` is whose icon: Clawd, or one of SPRITES."""
+    poses = poses or all_poses()
+    if kind in SPRITES:
+        art = shut = load_sprite(kind)
+        if any(p.eyes == "closed" for p in poses):  # (the still icon asks for REST alone)
+            try:
+                shut = load_sprite(kind, shut=True)
+            except OSError:
+                pass                                # no blink artwork: the eyes stay open
+        return {p: fit_sprite(art, shut, p, size, margin) for p in poses}
     keys = {}
-    return {p: fit(render_art(p, keys), p, size, margin) for p in (poses or all_poses())}
+    return {p: fit(render_art(p, keys), p, size, margin) for p in poses}
 
 
 # ── clips: (pose, milliseconds) ────────────────────────────────────────────────────────

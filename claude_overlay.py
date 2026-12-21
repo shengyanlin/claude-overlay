@@ -853,7 +853,10 @@ class Overlay:
         self._capture_busy = False      # a background precapture grab is in flight
         self._paste_busy = False        # a background clipboard paste is in flight
         self._quitting = False          # make quit() idempotent (double-close → one teardown)
-        self._orb_imgs: dict = {}       # (size, hover) → PhotoImage cache for the orb
+        self._orb_imgs: dict = {}       # (agent, size, hover) → Tk image cache for the orb
+        self._orb_masks: dict = {}      # agent → its still icon's alpha (→ _orb_mask on a switch)
+        self._orb_px = 1                # image pixels per point of orb: 2 where _orb_tk_image can
+        self._orb_ns = 0                # ... hand AppKit the picture; counts the names it used
         # The collapsed orb as a desktop pet (orbpet.py). Everything below is idle unless the
         # overlay is collapsed with the setting on: the timer is armed on collapse and
         # cancelled on expand, so none of it can cost the expanded overlay anything.
@@ -862,7 +865,8 @@ class Overlay:
         self._pet_brain = orbpet.PetBrain()
         self._pet_frames = None         # {pose: PIL image}, drawn once on a background thread
         self._pet_rendering = False     # that thread is running
-        self._pet_photos: dict = {}     # pose → PhotoImage, made on first use
+        self._pet_lock = threading.Lock()   # frames are published / dropped under it
+        self._pet_photos: dict = {}     # (agent, pose) → Tk image, made on first use
         self._pet_rgns: dict = {}       # silhouette → HRGN we own (a copy goes to the window)
         self._pet_extras = False        # HRGN of name pill ∪ done-badge; False = not built yet
         self._pet_pose = orbpet.REST    # what the orb is showing
@@ -1012,7 +1016,12 @@ class Overlay:
             self.s = 1.0                       # Tk works in points there; the OS scales
         else:
             self.root.overrideredirect(True)   # (macOS: after the geometry, below)
-        self._apply_app_icon()                 # Clawd icon for the taskbar button / alt-tab
+        self._apply_app_icon()                 # the agent's icon for Alt-Tab / the Dock tile
+        try:
+            if IS_MAC and "nsimage" in self.root.tk.call("image", "types"):   # Tk 9
+                self._orb_px = 2
+        except Exception:
+            pass
         self.root.configure(bg=T["bg"])
         self.root.attributes("-topmost", True)
         if WINDOW_ALPHA < 1.0:   # avoid WS_EX_LAYERED, which ignores SetWindowRgn rounding
@@ -1276,8 +1285,8 @@ class Overlay:
 
     @staticmethod
     def _claude_palette():
-        """Claude's colours whatever the switch says — the collapsed orb keeps its Clawd
-        look in both modes."""
+        """Claude's colours whatever the switch says — the collapsed orb's canvas and name
+        pill keep them in every mode (the icon drawn on it is the live agent's)."""
         return THEMES.get(THEME, THEMES["light"])
 
     def _placeholder(self):
@@ -1806,6 +1815,10 @@ class Overlay:
             pass
         self._send_imgs.clear()            # cached per state, painted in the old accent
         self._apply_name(self.overlay_name)
+        try:
+            self._orb_restyle()
+        except Exception as e:
+            dbg("provider_look", f"_orb_restyle: {type(e).__name__}: {e}")
         if getattr(self, "_ph_active", False):
             try:
                 self.entry.delete("1.0", "end")
@@ -1830,7 +1843,7 @@ class Overlay:
         value equal to old[role] is rewritten to new[role]. That is only unambiguous because
         the paired palettes share their collisions (two roles equal in one are equal in the
         other — see CODEX_THEMES). The collapsed orb and its name pill are skipped: they keep
-        the Clawd look in both modes. Returns how many values changed (for the tests)."""
+        Claude's colours in every mode. Returns how many values changed (for the tests)."""
         cmap = {}
         for role, v in old.items():
             if role in new and isinstance(v, str):
@@ -2207,14 +2220,18 @@ class Overlay:
         return _user32.GetAncestor(self.root.winfo_id(), 2) or self.root.winfo_id()
 
     def _apply_app_icon(self):
-        """Give the window (hence the taskbar button + alt-tab) the Clawd icon."""
-        if not APP_ICON:
+        """Give the window (hence Alt-Tab, or the Dock tile) the live agent's icon: Clawd, or
+        the Codex / AGY logo. The Windows taskbar button stays Clawd (_set_taskbar_button)."""
+        icon = self._app_icon()
+        if not icon:
             return
         try:
-            p = Path(APP_ICON)
+            p = Path(icon)
             if not p.is_absolute():
-                p = Path(__file__).with_name(APP_ICON)
-            if p.exists():
+                p = Path(__file__).resolve().parent / p
+            if IS_MAC:
+                set_dock_icon(str(p.with_suffix(".png")))
+            elif p.exists():
                 self.root.iconbitmap(default=str(p))
         except Exception:
             pass
@@ -2242,14 +2259,16 @@ class Overlay:
             # NO Start Menu shortcut (a locked-down box where the shortcut builder is blocked).
             # Re-stamped on EVERY call: toggling overrideredirect / a withdraw→deiconify recreates
             # the top-level HWND, so it must be re-applied to whatever handle is current.
+            # The relaunch icon stays Clawd under every agent: the taskbar reads it once, when
+            # the button is made, and takes a shortcut's or pin's icon over it anyway.
             set_window_app_id(hwnd, script_path=os.path.abspath(__file__))
             style = _user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
             new = (style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
             if new != style:
                 _user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new)
-            # Belt-and-suspenders for the RUNNING button: stamp the Clawd icon straight onto the
-            # window (WM_SETICON) so it's right even when no shortcut / relaunch icon resolves.
-            set_window_icon(hwnd)
+            # The window's own icon (WM_SETICON) is the live agent's: Alt-Tab shows it, and so
+            # does the button when no shortcut / relaunch icon resolves.
+            set_window_icon(hwnd, self._app_icon())
         except Exception:
             pass
 
@@ -3138,8 +3157,60 @@ class Overlay:
     #   * the brain returns a delay with each pose, so a standing Clawd is one sleeping
     #     after() and no work at all until the next blink, seconds away.
     def _pet_supported(self):
-        """Only the stock floating Clawd can be animated: orbpet redraws that one artwork."""
+        """Only the stock floating icon can be animated: orbpet draws Clawd and the other
+        agents' logos, not artwork named in config.py."""
         return bool(ORB_FLOAT and ORB_IMAGE and Path(ORB_IMAGE).name == ORB_PET_IMAGE)
+
+    def _orb_kind(self):
+        """Whose icon the collapsed orb is: the live agent's, while the stock artwork is in
+        use. Custom artwork from config.py is shown for every agent."""
+        return self.provider if self.provider in orbpet.SPRITES and self._pet_supported() \
+            else "claude"
+
+    def _app_icon(self):
+        """The window (Alt-Tab) / Dock icon, as an .ico name: the live agent's, same rule."""
+        if APP_ICON and self._orb_kind() != "claude":
+            return str(Path(orbpet.SPRITES[self.provider]).with_suffix(".ico"))
+        return APP_ICON
+
+    def _orb_tk_image(self, img):
+        """A Tk image of a square orb picture. A PhotoImage is one image pixel per point,
+        which a Retina display blurs to twice its size; where Tk can (macOS, Tk 9) the
+        picture is drawn at _orb_px times the orb's size and handed to AppKit, which paints
+        it at the screen's own resolution. Returns the PhotoImage, or the image's name.
+        Callers keep what they get for good, per agent: Tk 9.0.4 does not give an AppKit
+        image's memory back when it is deleted, so none ever is."""
+        s = self.orb_size
+        if self._orb_px > 1:
+            import tempfile
+            try:
+                name = f"orb_ns{self._orb_ns + 1}"
+                with tempfile.TemporaryDirectory() as d:    # AppKit reads the file at once
+                    path = os.path.join(d, "orb.png")
+                    img.save(path)
+                    self.root.tk.call("image", "create", "nsimage", name, "-source", path,
+                                      "-as", "file", "-width", s, "-height", s)
+                self._orb_ns += 1
+                return name
+            except Exception:                               # no temp folder, an odd Tk: 1x
+                img = img.resize((s, s), Image.LANCZOS)
+        return ImageTk.PhotoImage(img)
+
+    def _orb_restyle(self):
+        """The agent changed: show its icon. Images already made for an agent are kept (see
+        _orb_tk_image); the frames are drawn again, which takes the render thread a moment."""
+        with self._pet_lock:
+            self._pet_frames = None
+        self._orb_image(self.orb_size, False)                # made once per agent, then cached
+        self._orb_mask = self._orb_masks.get(self._orb_kind())   # none for the sphere fallback
+        self._apply_app_icon()
+        self._set_taskbar_button()         # re-stamps the running window's icon (Windows)
+        if not self.expanded:
+            self._pet_pose, self._pet_sil = orbpet.REST, None
+            self._draw_orb()
+            self._rebuild_collapsed_mask()
+            self._pet_start()
+            self.root.after(10, self._apply_region)
 
     def _pet_live(self):
         """Is the pet what the collapsed orb should be showing right now?"""
@@ -3151,25 +3222,28 @@ class Overlay:
         if self._pet_frames is not None or self._pet_rendering or not self._pet_supported():
             return
         self._pet_rendering = True
-        size = self.orb_size
+        size, kind = self.orb_size * self._orb_px, self._orb_kind()
 
         def work():
             try:
-                frames = orbpet.render_all(size, ORB_IMAGE_MARGIN)
+                frames = orbpet.render_all(size, ORB_IMAGE_MARGIN, kind=kind)
             except Exception:
                 frames = {}               # falsy → the still icon stays; never retried
-            self._pet_frames = frames     # one assignment; the UI thread only ever reads it
+            with self._pet_lock:          # against _orb_restyle dropping them mid-publish
+                if kind == self._orb_kind():  # else the agent changed: the tick re-prepares
+                    self._pet_frames = frames
             self._pet_rendering = False
 
         threading.Thread(target=work, name="orb-pet-render", daemon=True).start()
 
     def _pet_photo(self, pose):
-        photo = self._pet_photos.get(pose)
+        key = (self._orb_kind(), pose)
+        photo = self._pet_photos.get(key)
         if photo is None:
             img = (self._pet_frames or {}).get(pose)
             if img is None:
                 return None
-            photo = self._pet_photos[pose] = ImageTk.PhotoImage(img)
+            photo = self._pet_photos[key] = self._orb_tk_image(img)
         return photo
 
     def _pet_start(self):
@@ -3206,6 +3280,7 @@ class Overlay:
             return
         if not self._pet_frames:
             if self._pet_frames is None:              # still rendering: look again shortly
+                self._pet_prepare()                   # (a no-op unless a switch dropped them)
                 self._pet_after = self.root.after(120, self._pet_tick)
             return                                    # {} = rendering failed; stay still
         if not self.visible:                          # hidden by the hotkey: just idle
@@ -3235,7 +3310,8 @@ class Overlay:
         photo = self._pet_photo(pose)
         if photo is None:
             return
-        sil = orbpet.silhouette_key(pose)
+        kind = self._orb_kind()
+        sil = (kind, orbpet.silhouette_key(pose, kind))   # kind: _pet_rgns outlives a switch
         grow = sil != self._pet_sil
         self._pet_pose = pose
         if grow:
@@ -3304,7 +3380,8 @@ class Overlay:
         master = self._pet_rgns.get(self._pet_sil)
         if master is None:
             img = self._pet_frames.get(self._pet_pose)
-            master = self._build_alpha_region(img.split()[3]) if img is not None else None
+            master = self._build_alpha_region(img.split()[3], scale=img.width // self.orb_size) \
+                if img is not None else None
             if not master:
                 return None
             self._pet_rgns[self._pet_sil] = master
@@ -3339,9 +3416,9 @@ class Overlay:
         if self.orb_pet:
             self._pet_prepare()                       # ready by the time the — is clicked
             self._pet_start()
-            self.add_sys("🦀 Animated icon on — collapse the overlay and Clawd keeps you company."
+            self.add_sys("Animated icon on — collapse the overlay and the icon keeps you company."
                          if self._pet_supported() else
-                         "Animated icon is on, but it only animates the stock Clawd icon "
+                         "Animated icon is on, but it only animates the stock icons "
                          "(ORB_IMAGE / ORB_FLOAT were changed in config.py).")
         else:
             self._pet_stop()
@@ -3398,8 +3475,21 @@ class Overlay:
         Supersampled ×4 + LANCZOS for crisp edges at any DPI. Returns a PhotoImage,
         or None if the file is missing/unreadable (caller falls back to the sphere)."""
         import math
+        from PIL import ImageEnhance
+        kind = self._orb_kind()
+        if kind != "claude":                # a logo: its still icon IS the pet's rest pose
+            try:
+                out = orbpet.render_all(s * self._orb_px, ORB_IMAGE_MARGIN, [orbpet.REST],
+                                        kind)[orbpet.REST]
+            except Exception:
+                return None
+            if hover:
+                out = ImageEnhance.Brightness(out).enhance(1.08)
+            # _orb_px times the window's size, like `out`
+            self._orb_mask = self._orb_masks[kind] = out.split()[3]
+            self._orb_mask_size = (s, s)
+            return self._orb_tk_image(out)
         try:
-            from PIL import ImageEnhance
             p = Path(ORB_IMAGE)
             if not p.is_absolute():
                 p = Path(__file__).resolve().parent / p
@@ -3438,11 +3528,12 @@ class Overlay:
 
         canvas = Image.new("RGBA", (n, n), (0, 0, 0, 0))
         canvas.alpha_composite(art, ((n - nw) // 2, (n - nh) // 2))
-        out = canvas.resize((s, s), Image.LANCZOS)
-        # Stash the alpha at window size so _apply_region can clip the window to the sprite.
-        self._orb_mask = out.split()[3]
+        out = canvas.resize((s * self._orb_px, s * self._orb_px), Image.LANCZOS)
+        # Stash the alpha (_orb_px times the window's size, like `out`) so _apply_region can
+        # clip the window to the sprite.
+        self._orb_mask = self._orb_masks[kind] = out.split()[3]
         self._orb_mask_size = (s, s)
-        return ImageTk.PhotoImage(out)
+        return self._orb_tk_image(out)
 
     def _orb_image(self, s, hover):
         """Render a glossy terracotta sphere: off-centre radial gradient (volume),
@@ -3450,7 +3541,7 @@ class Overlay:
         (bevel), then the cream Claude spark with a faint drop shadow. Supersampled
         ×4 then LANCZOS-downscaled for crisp edges at any DPI. Cached per (size,hover)."""
         import math
-        key = (s, hover)
+        key = (self._orb_kind(), s, hover)
         if key in self._orb_imgs:
             return self._orb_imgs[key]
 
@@ -4425,7 +4516,8 @@ class Overlay:
                     rgn = self._build_alpha_region(cm)
                 if rgn is None and ORB_FLOAT and getattr(self, "_orb_mask", None) is not None \
                         and self._orb_mask_size == (w, h):
-                    rgn = self._build_alpha_region(self._orb_mask)   # float as the raw sprite
+                    rgn = self._build_alpha_region(                  # float as the raw sprite
+                        self._orb_mask, scale=self._orb_mask.width // w)
                 if not rgn:
                     rgn = _gdi32.CreateEllipticRgn(0, 0, w + 1, h + 1)   # circular orb fallback
             # On success Windows owns the region handle; on failure WE still own it and must
@@ -4437,13 +4529,15 @@ class Overlay:
         except Exception:
             pass
 
-    def _build_alpha_region(self, mask, thr=None):
+    def _build_alpha_region(self, mask, thr=None, scale=1):
         """Build a Win32 region matching an alpha mask's opaque silhouette: one rect per
         horizontal run of pixels at/above the threshold, OR-ed together. Lets the collapsed
         window float as the raw pixel sprite (hard binary edge — ideal for pixel art).
-        Returns an HRGN owned by the caller, or None on failure."""
+        `scale`: mask pixels per window unit (2 for a Retina-sized mask on macOS, whose
+        regions take half points). Returns an HRGN owned by the caller, or None on failure."""
         try:
             thr = ORB_ALPHA_THRESHOLD if thr is None else thr
+            c = (lambda v: v) if scale <= 1 else (lambda v: v / scale)
             w, h = mask.size
             px = mask.load()
             full = _gdi32.CreateRectRgn(0, 0, 0, 0)
@@ -4460,7 +4554,7 @@ class Overlay:
                         x0 = x
                         while x < w and px[x, y] >= thr:
                             x += 1
-                        _gdi32.SetRectRgn(tmp, x0, y, x, y + 1)
+                        _gdi32.SetRectRgn(tmp, c(x0), c(y), c(x), c(y + 1))
                         _gdi32.CombineRgn(full, full, tmp, 2)   # RGN_OR
                     else:
                         x += 1
@@ -4497,6 +4591,10 @@ class Overlay:
             x_orb = (W - s) // 2
             mask = Image.new("L", (W, H), 0)
             om = getattr(self, "_orb_mask", None)
+            # shortcut: a still orb with a name or badge is clipped at 1x on a Retina Mac (the
+            # animated one is not: _pet_region); build this mask at _orb_px if that shows.
+            if om is not None and om.size != (s, s) and self._orb_mask_size == (s, s):
+                om = om.resize((s, s), Image.LANCZOS)
             if ORB_FLOAT and om is not None and om.size == (s, s):
                 mask.paste(om, (x_orb, 0))                       # the raw sprite silhouette
             else:

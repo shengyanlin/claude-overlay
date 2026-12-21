@@ -5,6 +5,18 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **The icon follows the agent.** Switch to Codex or AGY and the collapsed icon becomes that
+  agent's logo, with the same white sticker outline as Clawd; the macOS Dock tile and the
+  Windows Alt-Tab icon change with it. Switch back and Clawd returns. The logos are animated
+  the way Clawd is, on the same schedule: they lean, rock while a reply runs, hop when it
+  lands and doze after three quiet minutes, and Codex's `_` cursor blinks. **⚙ → Animated
+  icon** still turns it off. Custom artwork (`ORB_IMAGE`) is shown for every agent, as
+  before. The Windows taskbar button, the desktop shortcut and the macOS app keep the Clawd icon.
+- **macOS: the collapsed icon is sharp on a Retina display.** It was drawn at half the
+  screen's resolution and scaled up, which blurred it. It is now drawn at full resolution,
+  Clawd included, and the window's outline follows it to the pixel.
+
 ## [1.32.1] - 2026-12-20
 
 Updating the Claude CLI from the overlay now sticks when Claude Code came from its own
