@@ -171,6 +171,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 [MIT](LICENSE) © shengyanlin
 
+The Codex and AGY icons are those products' logos, used only to show which agent is active.
+They belong to OpenAI and Google; the files are adapted from
+[Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT, see
+[docs/third-party-notices.md](docs/third-party-notices.md)). Claude Overlay is not affiliated
+with or endorsed by Anthropic, OpenAI or Google.
+
 ---
 
 <p align="center">

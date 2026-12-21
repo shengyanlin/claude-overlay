@@ -64,6 +64,47 @@ def test_no_pose_is_cut_off_by_the_orb_box(size):
         assert top is None, f"{pose} touches the top edge at {size}px"
 
 
+# ── the other agents' logos ───────────────────────────────────────────────────────────
+@pytest.fixture(scope="module", params=sorted(op.SPRITES))
+def logo(request):
+    return request.param, op.render_all(56, kind=request.param)
+
+
+def test_a_logo_has_a_frame_for_every_pose(logo):
+    kind, frames = logo
+    assert set(frames) == set(op.all_poses())
+    assert all(im.size == (56, 56) and im.mode == "RGBA" for im in frames.values())
+    up = op.ARMS_UP
+    jump = [frames[up].tobytes(), frames[up._replace(hop=1)].tobytes(), frames[up._replace(hop=2)].tobytes()]
+    assert len(set(jump)) == 3                        # the cheer's hop is not lost against the top edge
+
+
+def test_a_logo_blink_changes_the_picture_but_not_the_outline(logo):
+    kind, frames = logo
+    assert op.silhouette_key(op.SHUT, kind) == op.silhouette_key(op.REST, kind)
+    assert frames[op.SHUT].split()[3].tobytes() == frames[op.REST].split()[3].tobytes()
+    assert frames[op.SHUT].tobytes() != frames[op.REST].tobytes()
+
+
+def test_a_logo_that_moves_reports_a_new_outline(logo):
+    """Every other pose moves the whole sticker, so the host must re-clip the window."""
+    kind, frames = logo
+    keys = {}
+    for pose, im in frames.items():
+        keys.setdefault(op.silhouette_key(pose, kind), set()).add(im.split()[3].tobytes())
+    assert all(len(alphas) == 1 for alphas in keys.values())      # one key, one outline
+    assert op.silhouette_key(op.LOOK_L, kind) != op.silhouette_key(op.REST, kind)
+
+
+@pytest.mark.parametrize("size", [56, 84, 112])
+def test_a_resting_logo_sits_inside_the_orb_box(size):
+    for kind in op.SPRITES:
+        im = op.render_all(size, poses=[op.REST], kind=kind)[op.REST]
+        x0, y0, x1, y1 = im.split()[3].getbbox()
+        assert min(x0, y0) > 0 and max(x1, y1) < size, f"{kind} touches the edge at {size}px"
+        assert max(x1 - x0, y1 - y0) >= size * 0.8                # and is not a speck in it
+
+
 # ── brain ─────────────────────────────────────────────────────────────────────────────
 def _run(brain, now, steps):
     out = []

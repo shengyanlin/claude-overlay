@@ -13,7 +13,7 @@ import orbpet as op
 def pet(overlay):
     """The shared overlay with frames already drawn, so nothing waits on the render thread."""
     if not overlay._pet_frames:
-        overlay._pet_frames = op.render_all(overlay.orb_size)
+        overlay._pet_frames = op.render_all(overlay.orb_size * overlay._orb_px)
     overlay.orb_pet = True
     return overlay
 
@@ -92,6 +92,23 @@ def test_a_tick_only_swaps_a_ready_image(pet, monkeypatch):
         pet._pet_stop()
         pet._pet_tick()
     assert made == []
+
+
+def test_the_pet_draws_the_live_agents_icon(pet):
+    """Under Codex the frames are the Codex logo's, drawn off the UI thread like Clawd's."""
+    clawd = pet._pet_frames[op.REST].tobytes()
+    pet.switch_provider("codex")
+    assert pet._pet_frames is None
+    pet.toggle_collapse()                             # → _pet_start → _pet_prepare
+    deadline = time.time() + 10
+    while pet._pet_frames is None and time.time() < deadline:
+        time.sleep(0.02)
+    want = op.render_all(pet.orb_size * pet._orb_px, kind="codex")
+    assert pet._pet_frames[op.REST].tobytes() == want[op.REST].tobytes() != clawd
+    pet._pet_stop()
+    pet._pet_tick()
+    assert pet._pet_live() and pet._pet_sil[0] == "codex"
+    pet.toggle_collapse()
 
 
 def test_blink_leaves_the_window_region_alone(pet, monkeypatch):

@@ -307,6 +307,9 @@ TASKBAR_BUTTON = True            # show a real, clickable Windows taskbar button
                                  # no-taskbar floating overlay (original behaviour).
 APP_ICON = "claude_overlay_2.ico"  # window + taskbar icon (Clawd). Path is relative to this
                                  # script (or absolute). "" → no custom icon (Tk default).
+                                 # Under Codex or AGY the stock setup shows that agent's logo
+                                 # here and on the collapsed orb (orb_codex / orb_agy); change
+                                 # ORB_IMAGE or ORB_FLOAT and every agent shows what you set.
 APP_ID = "shengyanlin.claude-overlay"  # explicit Windows AppUserModelID. Without it a pythonw
                                  # app shows pythonw's icon in the taskbar and groups with other
                                  # Python apps; setting it makes the taskbar use APP_ICON instead.
@@ -329,8 +332,9 @@ ORB_PET_DEFAULT = True           # the collapsed orb behaves like a small deskto
                                  # blinks, glances around, waves at the pointer, shuffles while
                                  # a reply is running and cheers when it lands. Flip it live in
                                  # the ⚙ menu ("Animated icon"); the choice is remembered. Only
-                                 # for the stock floating Clawd (ORB_IMAGE as shipped + ORB_FLOAT);
-                                 # custom artwork stays still. Costs nothing while expanded: no
+                                 # for the stock floating icons (ORB_IMAGE as shipped + ORB_FLOAT:
+                                 # Clawd, or the Codex / AGY logo in those modes); custom
+                                 # artwork stays still. Costs nothing while expanded: no
                                  # timer runs then (see orbpet.py).
 ORB_PET_IMAGE = "claude_overlay_2.png"  # the artwork orbpet.py knows how to redraw
 # Fonts. Noto Sans/Serif TC cover Chinese + English in one family (closest free
