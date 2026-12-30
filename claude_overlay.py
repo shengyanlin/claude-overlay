@@ -1162,6 +1162,10 @@ class Overlay:
         finally:
             if not IS_MAC:
                 self.root.attributes("-disabled", False)
+                # The window was activated while disabled, which strands the keyboard focus on
+                # Tk's wrapper. A hidden start never gets the click from another app that would
+                # repair it, so without this the message box takes no click, caret or typing.
+                hand_focus_to_tk(self.root.winfo_id())
         if IS_MAC:
             self._mac_setup()
 

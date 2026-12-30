@@ -5,6 +5,11 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **Windows: the message box works after a hidden start.** With `START_HIDDEN`, the box could
+  take no click, show no caret and ignore typing for as long as the app ran, because the
+  keyboard focus had been left on an outer window that Tk doesn't listen to.
+
 ## [1.33.0] - 2026-12-21
 
 The collapsed icon is now the live agent's: Clawd for Claude, the Codex and AGY logos in
